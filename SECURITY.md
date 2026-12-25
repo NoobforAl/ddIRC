@@ -85,9 +85,10 @@ only, and every property below is a deliberate one.
   contents. Tor itself also notes the bridges it uses among its own files, which
   are private to the app but not encrypted, so somebody who can read the app's
   files can learn them. Those notes are in a folder per set of bridges, deleted
-  when you switch bridges off or change them, and looked for again at every start
-  of Tor in case that did not work. Plain bridges only: they are not on the public list, but they do not
-  disguise the traffic, so a network that inspects it can still tell. Two limits:
+  when you switch bridges off or change them, and looked for again at every launch
+  and every start of Tor in case that did not work. Plain bridges only: they are
+  not on the public list, but they do not disguise the traffic, so a network that
+  inspects it can still tell. Two limits:
   a fresh install starts Tor on its first launch, before a bridge can be typed in,
   so open it the first time without a network if that matters; and switching
   bridges off goes back to the public relays at once.

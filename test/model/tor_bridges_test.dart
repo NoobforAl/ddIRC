@@ -29,13 +29,16 @@ class _FakeCore implements RustLibApi {
   /// What was kept each time the rest was to be forgotten.
   final kept = <List<String>?>[];
 
+  /// How many tries find a file still open.
+  int stuckFor = 0;
+
   @override
   Future<bool> crateApiTorTorForgetOtherBridges({
     required String dataDir,
     List<String>? bridges,
   }) async {
     kept.add(bridges);
-    return true;
+    return stuckFor-- <= 0;
   }
 
   @override
@@ -82,11 +85,13 @@ void main() {
     fake
       ..starts.clear()
       ..kept.clear()
+      ..stuckFor = 0
       ..running = false;
     keychain = {};
     keychainWorks = true;
     SharedPreferences.setMockInitialValues({});
     TorSettings.hasNetwork = () async => true;
+    TorSettings.forgetAgainAfter = const Duration(milliseconds: 1);
     binding.defaultBinaryMessenger
       ..setMockMethodCallHandler(_paths, (_) async => '.')
       ..setMockMethodCallHandler(_keychain, (call) async {
@@ -153,6 +158,44 @@ void main() {
       null,
     ]);
     expect(fake.starts, isEmpty);
+  });
+
+  test(
+    'notes that could not be deleted are tried again, then left be',
+    () async {
+      final tor = await load();
+      await tor.useBridges(_bridge);
+      fake.kept.clear();
+      fake.stuckFor = 2;
+      await tor.stopUsingBridges();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(fake.kept, [null, null, null]);
+
+      fake.kept.clear();
+      fake.stuckFor = 1000;
+      await tor.useBridges(_bridge);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(fake.kept, hasLength(30));
+    },
+  );
+
+  test('a launch with Tor off finishes what was interrupted', () async {
+    final tor = await load();
+    await tor.startIfEnabled();
+    await pumpEventQueue();
+    expect(fake.kept, [null]);
+    expect(fake.starts, isEmpty);
+  });
+
+  test('nothing is deleted while the bridges in use are not known', () async {
+    final tor = await load();
+    await tor.useBridges(_bridge);
+    fake.kept.clear();
+    keychainWorks = false;
+    final next = await load();
+    await next.startIfEnabled();
+    await pumpEventQueue();
+    expect(fake.kept, isEmpty);
   });
 
   test('a start already under way does not win over a change', () async {

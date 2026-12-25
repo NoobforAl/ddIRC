@@ -174,7 +174,12 @@ class TorSettings extends ChangeNotifier {
   /// connection resolving its proxy before the port exists, because that is
   /// the one case that would look like "Tor is on" and travel direct.
   Future<void> startIfEnabled() async {
-    if (!_enabled) return;
+    if (!_enabled) {
+      // A start would have cleared these. Not waited for: nothing depends on it,
+      // and it must not hold up the launch.
+      unawaited(_forgetOtherBridges());
+      return;
+    }
     await _inTurn(_start);
   }
 
@@ -245,22 +250,56 @@ class TorSettings extends ChangeNotifier {
   Future<void> _restart() async {
     if (_enabled) await _inTurn(_stop);
     // With Tor off as well. A start clears them too, and there may not be one.
-    await _inTurn(_forgetOtherBridges);
+    await _forgetOtherBridges();
     if (_enabled) await _inTurn(_start);
   }
 
+  /// How long to leave between tries at what could not be deleted.
+  @visibleForTesting
+  static Duration forgetAgainAfter = const Duration(seconds: 1);
+
+  static const _forgetTries = 30;
+
+  /// Counts the times [_forgetOtherBridges] was called, so that an older one
+  /// still trying gives way to a newer.
+  int _forgetting = 0;
+
   /// Delete Tor's own notes on bridges no longer in use.
+  ///
+  /// Returns after the first try. If something was still there (Windows does not
+  /// delete a file that is open) it goes on trying by itself, one turn at a time,
+  /// so that Tor can be started in between. What is left after that is looked for
+  /// again at the next launch.
   Future<void> _forgetOtherBridges() async {
-    try {
-      final saved = _usesBridges ? await savedBridges() : '';
-      final base = await getApplicationSupportDirectory();
-      await core.torForgetOtherBridges(
-        dataDir: base.path,
-        bridges: saved.isEmpty ? null : saved.split('\n'),
-      );
-    } catch (e) {
-      debugPrint('notes on earlier bridges are still there: ${e.runtimeType}');
-    }
+    final mine = ++_forgetting;
+    if (await _forgetOnce()) return;
+    unawaited(() async {
+      for (var tries = 1; tries < _forgetTries; tries++) {
+        await Future<void>.delayed(forgetAgainAfter);
+        if (mine != _forgetting || await _forgetOnce()) return;
+      }
+      debugPrint('notes on earlier bridges are still there after every try');
+    }());
+  }
+
+  /// False when it is worth another try.
+  Future<bool> _forgetOnce() async {
+    var done = true;
+    await _inTurn(() async {
+      try {
+        final saved = _usesBridges ? await savedBridges() : '';
+        // Which ones are in use is not known, so neither is which to delete.
+        if (_usesBridges && saved.isEmpty) return;
+        final base = await getApplicationSupportDirectory();
+        done = await core.torForgetOtherBridges(
+          dataDir: base.path,
+          bridges: saved.isEmpty ? null : saved.split('\n'),
+        );
+      } catch (e) {
+        debugPrint('notes on earlier bridges were not looked for: $e');
+      }
+    });
+    return done;
   }
 
   /// Turn it on or off. Writes through immediately.
@@ -389,6 +428,7 @@ class TorSettings extends ChangeNotifier {
 
   @override
   void dispose() {
+    _forgetting++;
     _watching?.cancel();
     unawaited(_following?.cancel());
     super.dispose();
