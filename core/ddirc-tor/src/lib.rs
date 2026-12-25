@@ -212,6 +212,8 @@ impl TorService {
     async fn launch(tor: PathBuf, bridges: Option<Vec<String>>) -> Result<TorService, TorError> {
         let bridges = bridges.as_deref();
         let home = bridges::home(&tor, bridges);
+        // Before anything that can fail. Tried again below, for what is in use.
+        bridges::clear_others(&tor, &home);
         let state = home.join("state");
         let cache = home.join("cache");
         for path in [&state, &cache] {
@@ -337,6 +339,16 @@ impl Drop for TorService {
             runtime.shutdown_background();
         }
     }
+}
+
+/// Delete what Tor wrote down about any bridges but `bridges`, `None` being none
+/// at all. Returns whether nothing is left of them.
+///
+/// For when the setting changes and Tor is off: a start does this too, and there
+/// may not be one for a long time, or ever.
+pub fn forget_other_bridges(data_dir: &Path, bridges: Option<&[String]>) -> bool {
+    let tor = data_dir.join("tor");
+    bridges::clear_others(&tor, &bridges::home(&tor, bridges))
 }
 
 /// Make sure exactly one rustls crypto provider is the process default.

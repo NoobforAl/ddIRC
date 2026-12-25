@@ -84,9 +84,9 @@ only, and every property below is a deliberate one.
   platform's secret store, and an error names a line by its number, never its
   contents. Tor itself also notes the bridges it uses among its own files, which
   are private to the app but not encrypted, so somebody who can read the app's
-  files can learn them. Those notes are in a folder per set of bridges, and every
-  start of Tor deletes the folders of all others; after switching bridges off or
-  changing them, the old ones are gone once Tor has started again. Plain bridges only: they are not on the public list, but they do not
+  files can learn them. Those notes are in a folder per set of bridges, deleted
+  when you switch bridges off or change them, and looked for again at every start
+  of Tor in case that did not work. Plain bridges only: they are not on the public list, but they do not
   disguise the traffic, so a network that inspects it can still tell. Two limits:
   a fresh install starts Tor on its first launch, before a bridge can be typed in,
   so open it the first time without a network if that matters; and switching

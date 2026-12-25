@@ -127,8 +127,8 @@ pub(crate) fn home(tor: &Path, bridges: Option<&[String]>) -> PathBuf {
 /// Remove what was kept for any bridges but those whose [`home`] is `mine`.
 /// Returns whether nothing is left.
 ///
-/// Done at every start rather than when the setting changes, so that a removal
-/// that failed or was interrupted is made good by the next one.
+/// Done when the setting changes, and at every start as well, so that a removal
+/// that failed or was interrupted is made good.
 pub(crate) fn clear_others(tor: &Path, mine: &Path) -> bool {
     let mut clear = true;
     for entry in std::fs::read_dir(tor).into_iter().flatten().flatten() {

@@ -26,6 +26,18 @@ class _FakeCore implements RustLibApi {
   final starts = <List<String>?>[];
   bool running = false;
 
+  /// What was kept each time the rest was to be forgotten.
+  final kept = <List<String>?>[];
+
+  @override
+  Future<bool> crateApiTorTorForgetOtherBridges({
+    required String dataDir,
+    List<String>? bridges,
+  }) async {
+    kept.add(bridges);
+    return true;
+  }
+
   @override
   Future<core.TorEndpoint> crateApiTorTorStart({
     required String dataDir,
@@ -69,6 +81,7 @@ void main() {
   setUp(() {
     fake
       ..starts.clear()
+      ..kept.clear()
       ..running = false;
     keychain = {};
     keychainWorks = true;
@@ -129,6 +142,17 @@ void main() {
       null,
     ]);
     expect(await tor.savedBridges(), _bridge, reason: 'kept for another time');
+  });
+
+  test('what Tor noted about old bridges goes even with Tor off', () async {
+    final tor = await load();
+    await tor.useBridges(_bridge);
+    await tor.stopUsingBridges();
+    expect(fake.kept, [
+      [_bridge],
+      null,
+    ]);
+    expect(fake.starts, isEmpty);
   });
 
   test('a start already under way does not win over a change', () async {

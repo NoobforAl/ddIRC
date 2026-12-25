@@ -116,6 +116,13 @@ pub fn tor_parse_bridges(text: String) -> Result<Vec<String>, String> {
     ddirc_tor::parse_bridges(&text).map_err(|e| e.to_string())
 }
 
+/// Delete what Tor wrote down about any bridges but these, null being none at
+/// all. Returns whether nothing is left of them; what is gets another try at the
+/// next start.
+pub fn tor_forget_other_bridges(data_dir: String, bridges: Option<Vec<String>>) -> bool {
+    ddirc_tor::forget_other_bridges(std::path::Path::new(&data_dir), bridges.as_deref())
+}
+
 /// Stop it. Idempotent, so a switch turned off twice is not an error.
 ///
 /// Connections currently routed through it are cut. That is deliberate: after

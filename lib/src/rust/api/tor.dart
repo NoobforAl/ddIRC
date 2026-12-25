@@ -42,6 +42,17 @@ Future<TorEndpoint> torStart({
 List<String> torParseBridges({required String text}) =>
     RustLib.instance.api.crateApiTorTorParseBridges(text: text);
 
+/// Delete what Tor wrote down about any bridges but these, null being none at
+/// all. Returns whether nothing is left of them; what is gets another try at the
+/// next start.
+Future<bool> torForgetOtherBridges({
+  required String dataDir,
+  List<String>? bridges,
+}) => RustLib.instance.api.crateApiTorTorForgetOtherBridges(
+  dataDir: dataDir,
+  bridges: bridges,
+);
+
 /// Stop it. Idempotent, so a switch turned off twice is not an error.
 ///
 /// Connections currently routed through it are cut. That is deliberate: after

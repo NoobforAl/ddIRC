@@ -243,9 +243,24 @@ class TorSettings extends ChangeNotifier {
   }
 
   Future<void> _restart() async {
-    if (!_enabled) return;
-    await _inTurn(_stop);
-    await _inTurn(_start);
+    if (_enabled) await _inTurn(_stop);
+    // With Tor off as well. A start clears them too, and there may not be one.
+    await _inTurn(_forgetOtherBridges);
+    if (_enabled) await _inTurn(_start);
+  }
+
+  /// Delete Tor's own notes on bridges no longer in use.
+  Future<void> _forgetOtherBridges() async {
+    try {
+      final saved = _usesBridges ? await savedBridges() : '';
+      final base = await getApplicationSupportDirectory();
+      await core.torForgetOtherBridges(
+        dataDir: base.path,
+        bridges: saved.isEmpty ? null : saved.split('\n'),
+      );
+    } catch (e) {
+      debugPrint('notes on earlier bridges are still there: ${e.runtimeType}');
+    }
   }
 
   /// Turn it on or off. Writes through immediately.
