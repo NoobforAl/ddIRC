@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/widgets.dart';
@@ -401,6 +402,28 @@ class ProfileStore extends ChangeNotifier {
   /// not read, so it is never sent to a server it was not given for.
   final Set<String> _unsettled = {};
 
+  /// The save that last had something to say about each secret, while it is
+  /// still being carried out. Only that one may call the secret settled.
+  final Map<String, Object> _changing = {};
+
+  /// The keychain work under way for each profile. One piece at a time, in the
+  /// order it was asked for: of two saves in a row the second has to win.
+  final Map<String, Future<void>> _keychainWork = {};
+
+  Future<void> _inTurn(String id, Future<void> Function() work) {
+    final before = _keychainWork[id];
+    final mine = before == null ? work() : before.then((_) => work());
+    // What waits behind this one runs whether or not this one failed.
+    final settled = mine.then<void>((_) {}, onError: (_) {});
+    _keychainWork[id] = settled;
+    unawaited(
+      settled.then((_) {
+        if (identical(_keychainWork[id], settled)) _keychainWork.remove(id);
+      }),
+    );
+    return mine;
+  }
+
   final SharedPreferences? _prefs;
   final FlutterSecureStorage _secrets;
 
@@ -484,7 +507,7 @@ class ProfileStore extends ChangeNotifier {
     final isNew = index == -1;
     final before = isNew ? null : _profiles[index];
 
-    final changes = <({String prefix, String value, bool expected})>[];
+    final changes = <({String prefix, String key, String value, bool known})>[];
     for (final (prefix, given, usable, wasUsed) in [
       // A profile with nothing that can use a password - an IRC network with no
       // SASL account - cannot use one; drop any that a previous configuration
@@ -508,22 +531,28 @@ class ProfileStore extends ChangeNotifier {
       (_serverPassPrefix, serverPassword, true, false),
       (_nickservPrefix, nickservPassword, true, false),
     ]) {
-      // One that could not be cleared last time is tried again.
-      final left = _unsettled.contains('$prefix${profile.id}');
+      final key = '$prefix${profile.id}';
+      // One that could not be cleared last time is tried again. Not one that a
+      // save still under way is about to store.
+      final left = _unsettled.contains(key) && !_changing.containsKey(key);
       final value = usable ? given ?? (left ? '' : null) : '';
       if (value == null || (isNew && value.isEmpty)) continue;
       changes.add((
         prefix: prefix,
+        key: key,
         value: value,
-        // Whether failing is worth a word. A device with no keychain fails to
-        // clear what was never there on every save.
-        expected: given != null || wasUsed,
+        // Whether there may be something there, so that failing is worth a
+        // word. A device with no keychain fails to clear what never was there
+        // on every save.
+        known: given != null || wasUsed || left,
       ));
     }
 
     // Before the profile, in memory and on disk both.
-    if (!isNew) {
-      _unsettled.addAll(changes.map((c) => '${c.prefix}${profile.id}'));
+    final turn = Object();
+    for (final change in changes.where((c) => c.known)) {
+      _changing[change.key] = turn;
+      if (!isNew) _unsettled.add(change.key);
     }
     final marked = isNew ? Future<void>.value() : _writeUnsettled();
     if (index == -1) {
@@ -532,29 +561,41 @@ class ProfileStore extends ChangeNotifier {
       _profiles = [..._profiles]..[index] = profile;
     }
     notifyListeners();
-    await marked;
-    await _write();
-
     var kept = true;
-    for (final change in changes) {
-      final done = await _writeSecret(change.prefix, profile.id, change.value);
-      if (done) {
-        _unsettled.remove('${change.prefix}${profile.id}');
-      } else if (change.expected) {
-        kept = false;
-      }
+    try {
+      await marked;
+      await _write();
+      await _inTurn(profile.id, () async {
+        for (final change in changes) {
+          final done = await _writeSecret(
+            change.prefix,
+            profile.id,
+            change.value,
+          );
+          if (!done) {
+            if (change.known) kept = false;
+          } else if (identical(_changing[change.key], turn)) {
+            _unsettled.remove(change.key);
+          }
+        }
+        if (changes.isNotEmpty) await _writeUnsettled();
+      });
+    } finally {
+      _changing.removeWhere((_, by) => identical(by, turn));
     }
-    if (!isNew) await _writeUnsettled();
     return kept;
   }
 
   Future<void> remove(String id) async {
     _profiles = _profiles.where((p) => p.id != id).toList();
     notifyListeners();
-    await _writeSecret(_secretPrefix, id, '');
-    await _writeSecret(_proxySecretPrefix, id, '');
-    await _writeSecret(_serverPassPrefix, id, '');
-    await _writeSecret(_nickservPrefix, id, '');
+    // After whatever a save is still storing, or that would outlive this.
+    await _inTurn(id, () async {
+      await _writeSecret(_secretPrefix, id, '');
+      await _writeSecret(_proxySecretPrefix, id, '');
+      await _writeSecret(_serverPassPrefix, id, '');
+      await _writeSecret(_nickservPrefix, id, '');
+    });
     await _write();
   }
 
@@ -576,7 +617,9 @@ class ProfileStore extends ChangeNotifier {
   Future<String?> _readSecret(String prefix, String id) async {
     if (_unsettled.contains('$prefix$id')) return null;
     try {
-      return await _secrets.read(key: '$prefix$id');
+      final value = await _secrets.read(key: '$prefix$id');
+      // It may have begun to change while the keychain was answering.
+      return _unsettled.contains('$prefix$id') ? null : value;
     } catch (e) {
       debugPrint('could not read stored credential: $e');
       return null;

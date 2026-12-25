@@ -46,7 +46,9 @@ void main() {
       final args = call.arguments as Map<Object?, Object?>;
       final key = args['key'] as String?;
       calls.add('${call.method} $key');
-      await stuck?.future;
+      // Only the secret these tests are about: a save clears the unused ones on
+      // the way, and would wait at those instead.
+      if (key?.startsWith('server-pass.') ?? false) await stuck?.future;
       if (broken) throw PlatformException(code: 'locked');
       switch (call.method) {
         case 'read':
@@ -124,11 +126,83 @@ void main() {
           isNull,
         );
 
+        // Said again for as long as it is there.
+        broken = true;
+        expect(await store.save(_profile('a')), isFalse);
+        broken = false;
+
         // And the next save clears it, without being asked to again.
         expect(await store.save(_profile('a')), isTrue);
         expect(fakeKeychain, isEmpty);
       },
     );
+
+    test('of two saves at once the second wins, and is waited for', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), serverPassword: 'old');
+
+      final gate = stuck = Completer<void>();
+      final first = store.save(_profile('a'), serverPassword: 'first');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // The first is waiting on the keychain. The second will be refused by it.
+      stuck = null;
+      final second = store.save(_profile('a'), serverPassword: 'second');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(fakeKeychain.values, isNot(contains('second')));
+      broken = true;
+      gate.complete();
+      await Future.wait([first, second]);
+      broken = false;
+      expect(await store.serverPasswordFor('a'), isNull);
+
+      expect(await store.save(_profile('a'), serverPassword: 'third'), isTrue);
+      expect(await store.serverPasswordFor('a'), 'third');
+    });
+
+    test('the first of two saves does not settle for the second', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), serverPassword: 'old');
+      final one = stuck = Completer<void>();
+      final first = store.save(_profile('a'), serverPassword: 'first');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final two = stuck = Completer<void>();
+      final second = store.save(_profile('a'), serverPassword: 'second');
+      one.complete();
+      expect(await first, isTrue);
+      expect(fakeKeychain.values, contains('first'));
+      // Closed or read here, 'first' belongs to a server already replaced.
+      stuck = null;
+      expect(await store.serverPasswordFor('a'), isNull);
+      two.complete();
+      expect(await second, isTrue);
+      expect(await store.serverPasswordFor('a'), 'second');
+    });
+
+    test('a save without a password leaves one being stored alone', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), serverPassword: 'old');
+      final gate = stuck = Completer<void>();
+      final first = store.save(_profile('a'), serverPassword: 'typed');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      stuck = null;
+      final second = store.save(_profile('a'));
+      gate.complete();
+      expect(await Future.wait([first, second]), [true, true]);
+      expect(await store.serverPasswordFor('a'), 'typed');
+    });
+
+    test('removing waits for a save, so no password outlives it', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), serverPassword: 'old');
+      final gate = stuck = Completer<void>();
+      final saving = store.save(_profile('a'), serverPassword: 'late');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      stuck = null;
+      final removing = store.remove('a');
+      gate.complete();
+      await Future.wait([saving, removing]);
+      expect(fakeKeychain, isEmpty);
+    });
 
     test('a new network with no password asks the keychain nothing', () async {
       final store = await ProfileStore.load();
