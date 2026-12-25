@@ -197,11 +197,7 @@ class _RailEntry extends StatelessWidget {
       // places that said were two settings dialogs and the debug log, neither
       // of which is somewhere you look while chatting.
       child: Tooltip(
-        message: networkTooltip(
-          profile.name,
-          session?.config.proxy,
-          live: connected,
-        ),
+        message: networkTooltip(profile.name, session?.proxy, live: connected),
         // Hover only. A tooltip's own touch trigger is a long press, which is
         // the gesture the context menu wants, and two long-press recognizers
         // over one row is a coin toss. Hover is unaffected by this, so the

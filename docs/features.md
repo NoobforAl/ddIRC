@@ -34,6 +34,32 @@ says why, and waits to be asked. A wrong address or a blocked port is not
 something persistence fixes, and retrying it every five minutes produces a
 countdown that never ends while the actual reason sits unread.
 
+**A reconnect goes back to where you were**: to the channels you had joined, with
+their keys, and not to the ones you had left or been kicked from.
+
+**Your nickname comes back.** If it was taken when you connected - usually by your
+own last connection, which the server had not given up on - it is asked for again,
+once, when whoever holds it leaves or renames in a channel you share. Not after
+you have picked another yourself.
+
+**Getting into channels, and putting people out.** `/join #channel password` for
+one that has a password; for a channel joined at every connect, write the password
+after its name in the **Channels** field of the network, and it is kept in the
+platform keychain. *Browse channels* joins any name you type, listed or not.
+An invitation appears above the message box with a **Join** button and is never
+followed by itself; people you have blocked cannot send one. `/kick nick reason`
+asks the server to remove somebody.
+
+**The keyboard is enough.** `Tab` completes a nickname, whoever spoke last first,
+and goes on to the next at each press. `Up` in an empty message box brings back
+what you sent in this conversation; it is kept in memory only, without lines that
+carry a password. `Ctrl+Tab` goes round the open conversations and `Ctrl+1` to
+`Ctrl+9` pick a connected network. The list is in the app settings on a computer.
+
+**Nothing you type is lost to a dropped connection.** A message written while an
+IRC network is offline is refused with a reason and put back in the box. Lines
+still waiting to go out when a connection drops are counted and reported.
+
 **The account of the connection is not in the conversation.** Attempts, TLS,
 registration and whatever the server objected to go to a per-connection log,
 reached from **View log** on the status bar under the header, or from
@@ -226,7 +252,8 @@ its own route starts unticked, because choosing to add a server is not choosing
 to send your connection through somebody else's proxy.
 
 **Add a network**, beside Browse, opens a menu rather than a form directly:
-*by hand*, *by QR code*, or *by `.irc` file*. These three used to be three
+*by hand*, *by QR code*, or *by `.irc` file*. Scanning is left out on Windows and
+Linux, where the camera plugin does not work. These three used to be three
 buttons standing side by side — the rail was five icons deep before Browse
 and App settings even got a look, and the empty screen carried a button for
 each — and folding them behind one is what kept the rail a rail rather than a
@@ -548,7 +575,9 @@ is not loose among the ones you fetched yourself. ddIRC never opens a received
 file; the card only *shows* it in the file manager, so a tap on a message is not
 how something runs. **On a phone** it is the app's private storage, which
 nothing else can read: Android's shared storage is open to anything holding the
-storage permission, and iOS has no shared Downloads to put a file in.
+storage permission, and iOS has no shared Downloads to put a file in. On Android,
+press the card to open that file with another app or to share it; Android asks
+which app every time, and only that app can read only that file.
 
 Nothing overwrites. A name already taken is an error, and the file is written
 under a `.part` name and renamed only once it is whole, so a transfer that dies
@@ -580,6 +609,11 @@ the connection that negotiated it:
 | **Accepting** a normal offer | dial them directly | dial them **through the proxy** |
 | **Accepting** a reverse offer | **refused** — not built | **refused** — listening means disclosing where you are |
 | **Sending** | listen, and offer your address | **refused** — see below |
+
+A server on this machine is itself reached without a proxy, but an offer that
+arrives through it from somewhere else follows the right-hand column when a proxy
+is in force: what runs here may be a bouncer. Changing the proxy or switching Tor
+on or off stops the transfers that are running.
 
 Sending from behind a proxy wants a reverse offer of our own, where they listen
 and we dial out, and that half is not built. It is refused rather than falling

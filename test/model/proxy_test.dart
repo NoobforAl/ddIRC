@@ -115,13 +115,41 @@ void main() {
       expect(resolved?.port, 1080);
     });
 
-    test('Custom with nothing set connects directly', () async {
+    test('Custom with nothing set does not connect at all', () async {
       // Not a fallback to the app-wide proxy: the user said this network has
-      // its own, so taking a different one would be answering a question they
-      // did not ask.
+      // its own. And not direct, which this used to be: the address of a proxy
+      // somebody chose was lost, and the network went out without it.
       final settings = await globalProxy(endpoint: _tor);
       final profile = _profile(mode: ProxyMode.custom);
-      expect(await resolveProxy(profile, settings, profiles), isNull);
+      await expectLater(
+        resolveProxy(profile, settings, profiles),
+        throwsA(isA<ProxyUnavailable>()),
+      );
+    });
+
+    test('an app-wide proxy whose address was lost is not direct', () async {
+      SharedPreferences.setMockInitialValues({
+        'proxy.route.v1': 'manual',
+        'proxy.endpoint.v1': '{"host":',
+      });
+      final settings = await ProxySettings.load();
+      expect(settings.addressLost, isTrue);
+      await expectLater(
+        resolveProxy(_profile(), settings, profiles),
+        throwsA(isA<ProxyUnavailable>()),
+      );
+      // A network that asked for no proxy never wanted that address.
+      expect(
+        await resolveProxy(
+          _profile(mode: ProxyMode.direct),
+          settings,
+          profiles,
+        ),
+        isNull,
+      );
+      // And there is a way out of it.
+      await settings.save(enabled: false, endpoint: settings.endpoint);
+      expect(await resolveProxy(_profile(), settings, profiles), isNull);
     });
   });
 
@@ -195,7 +223,7 @@ void main() {
       expect(await resolveProxy(local, settings, profiles), isNull);
     });
 
-    test('and does not mistake anything else for this machine', () async {
+    test('and does not mistake anything else for this machine', () {
       // The test errs towards saying no, because a host wrongly called
       // loopback would connect in the clear.
       expect(isLoopback('127.0.0.1'), isTrue);
@@ -228,6 +256,18 @@ void main() {
       // was before Tor rather than discarding a proxy the user configured.
       expect(settings.route, ProxyRoute.manual);
       expect(settings.active, _other);
+    });
+
+    test('does not bring back a proxy that had been stopped', () async {
+      final settings = await ProxySettings.load();
+      await settings.save(enabled: true, endpoint: _other);
+      await settings.save(enabled: false, endpoint: _other);
+      await settings.useBuiltIn(true);
+      // Across a restart, because that is when it would be forgotten.
+      final reloaded = await ProxySettings.load();
+      await reloaded.useBuiltIn(false);
+      expect(reloaded.route, ProxyRoute.off);
+      expect(reloaded.endpoint, _other);
     });
 
     test('goes to off when there was no manual address', () async {

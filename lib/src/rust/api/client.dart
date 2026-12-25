@@ -83,6 +83,19 @@ Future<void> part_({
   reason: reason,
 );
 
+/// Remove someone from a channel. Whether we may is the server's decision.
+Future<void> kick({
+  required BigInt id,
+  required String channel,
+  required String nick,
+  String? reason,
+}) => RustLib.instance.api.crateApiClientKick(
+  id: id,
+  channel: channel,
+  nick: nick,
+  reason: reason,
+);
+
 Future<void> sendMessage({
   required BigInt id,
   required String target,
@@ -257,6 +270,14 @@ Future<void> catchUpChats({
 /// wakes the existing actor rather than replacing it.
 Future<void> reconnect({required BigInt id}) =>
     RustLib.instance.api.crateApiClientReconnect(id: id);
+
+/// Change which way a connection leaves this machine, or hold it.
+///
+/// The connection is dropped and made again the new way, and its id and
+/// scrollback survive. Ignored when it changes nothing, so it is safe to call
+/// on every settings change.
+Future<void> setRoute({required BigInt id, required ConnectionRoute route}) =>
+    RustLib.instance.api.crateApiClientSetRoute(id: id, route: route);
 
 /// Disconnect and release the connection.
 ///

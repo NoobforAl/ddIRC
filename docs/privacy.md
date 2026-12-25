@@ -110,7 +110,9 @@ The built-in Tor is the most private default the app has, and it was the one
 default still pointing the other way: everything else — logs, history,
 notification previews — already starts off. So on first launch the welcome
 screen says "Connecting to Tor…", and the first network added never sees your
-address. Many networks refuse Tor unless you sign in with SASL; the network
+address. Where Tor itself is blocked or watched, **App settings → Connection → Use
+bridges** enters it through relays that are not on the public list; see
+[`SECURITY.md`](../SECURITY.md) for what that does and does not hide. Many networks refuse Tor unless you sign in with SASL; the network
 browser says so for each one. Switch it off under App settings → Connection →
 Tor.
 
@@ -143,6 +145,13 @@ Three things are true of the connection either way:
 - **There is no fallback.** A proxy that cannot be reached is a connection that
   fails. Quietly dialling direct instead would defeat the one thing a proxy is
   for, at exactly the moment it mattered most.
+
+The setting applies to networks that are already connected, not only to the next
+one. Switch the built-in Tor on and every network reconnects through it, waiting
+while Tor starts. Switch it off and they close and stay closed: turning Tor off
+does not say that a network may now see your address, so each waits until you
+press *Retry now*. The conversation on screen is kept through all of it. The
+same holds for a proxy of your own that you stop using.
 
 ### Onion addresses
 

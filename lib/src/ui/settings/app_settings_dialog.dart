@@ -264,9 +264,15 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
     AppSettings settings,
   ) {
     final route = switch (proxies.route) {
-      ProxyRoute.builtIn =>
-        proxies.waiting ? 'Built-in Tor (starting)' : 'Built-in Tor',
-      ProxyRoute.manual => proxies.endpoint?.label ?? 'Own proxy',
+      ProxyRoute.builtIn when proxies.torFailed => 'Built-in Tor (not running)',
+      // Before "starting", which would have somebody wait for something that
+      // is itself waiting. The welcome screen says it in the same words.
+      ProxyRoute.builtIn when proxies.torOffline =>
+        'Built-in Tor (waiting for the network)',
+      ProxyRoute.builtIn when proxies.waiting || proxies.torStarting =>
+        'Built-in Tor (starting)',
+      ProxyRoute.builtIn => 'Built-in Tor',
+      ProxyRoute.manual => proxies.endpoint?.label ?? 'Own proxy (no address)',
       ProxyRoute.off => 'Direct',
     };
     return [
@@ -593,10 +599,37 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
       // sits behind. Not shown on Linux: local_auth has no implementation
       // there, and a switch that could not do anything is worse than no
       // switch.
-      if (appLockSupportedOn(defaultTargetPlatform)) ...[
-        const AppLockSection(),
-        const SettingsRule(),
-      ],
+      if (appLockSupportedOn(defaultTargetPlatform)) const AppLockSection(),
+      // The keys work on a phone with a keyboard too. Listed only where there
+      // is sure to be one.
+      if (switch (defaultTargetPlatform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS => true,
+        _ => false,
+      })
+        const SettingsSection(
+          label: 'Keyboard',
+          children: [
+            SettingsReadout(
+              label: 'Tab',
+              value: 'Complete a nickname; again for the next one',
+            ),
+            SettingsReadout(
+              label: 'Up, Down',
+              value: 'In an empty message box, what you sent before',
+            ),
+            SettingsReadout(
+              label: 'Ctrl+Tab',
+              value: 'Next conversation; with Shift, the one before',
+            ),
+            SettingsReadout(
+              label: 'Ctrl+1 to 9',
+              value: 'That network in the list, if it is connected',
+            ),
+            SettingsReadout(label: 'Ctrl+F', value: 'Search this conversation'),
+          ],
+        ),
       SettingsSection(
         label: 'Logging',
         children: [

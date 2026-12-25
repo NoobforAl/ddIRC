@@ -129,6 +129,40 @@ void main() {
     expect(find.textContaining('**bold**', findRichText: true), findsNothing);
   });
 
+  testWidgets('deleting the newest message does not move the reader', (
+    tester,
+  ) async {
+    final mine = ChatLine.message(
+      const rust.ChatMessage(
+        target: rust.Target.channel(name: '#test'),
+        sender: 'me',
+        spans: [rust.TextSpan(text: 'mine', style: _plain)],
+        isSelf: true,
+        isMention: false,
+        isAction: false,
+        isNotice: false,
+      ),
+      DateTime(2026, 1, 1, 9),
+    );
+    final rig = await _Rig.start(tester, [
+      mine,
+      for (var i = 0; i < 80; i++) _line(i),
+    ]);
+    await tester.drag(find.byType(MessageView), const Offset(0, 1500));
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final reading = position.pixels;
+    expect(reading, lessThan(position.maxScrollExtent - 500));
+
+    rig.conversation.lines.removeLast();
+    await rig.changed();
+    // The newest being gone, everything was new, and one of them our own: which
+    // is taken for having just said something, and goes to the bottom.
+    expect(position.pixels, reading);
+  });
+
   testWidgets('a line that joins a bubble is drawn in it', (tester) async {
     // The same person, the same minute: one bubble that grows.
     ChatLine same(String text) =>

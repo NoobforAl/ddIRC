@@ -281,7 +281,7 @@ pub async fn serve(
             _ = &mut writer_done => break "Closed by the server".to_owned(),
             // Registration has just finished; go round again so the deadline
             // being waited on becomes the keepalive's rather than the grace's.
-            _ = welcome.notified(), if registered_by.is_some() => continue,
+            () = welcome.notified(), if registered_by.is_some() => continue,
             wake = async {
                 // Registering, the deadline is the registration grace; after
                 // that it is the keepalive. Never none: a connection with no

@@ -60,13 +60,48 @@ only, and every property below is a deliberate one.
   hostname rather than an address, so nothing on this machine looks up where the
   user is about to connect. This is the reason for SOCKS5 over an HTTP proxy,
   and it is what makes the setting usable with Tor.
-- **The proxy is resolved in Dart, once, before the config crosses the FFI.**
+- **The proxy is resolved in Dart, in one place** (`lib/src/model/proxy.dart`).
   The core is handed one answer — a proxy or none — rather than a policy to
   interpret, so there is no second place where a per-server override could be
   read differently from the app-wide setting.
+- **A live connection follows the setting.** When the answer changes, the core is
+  told (`ClientCommand::SetRoute`): it closes the connection and makes it again
+  the new way, and stops file transfers running the old way. So switching the
+  built-in Tor on moves the networks that are already up, and a Tor that
+  restarted is followed to its new port. While Tor starts, networks are held and
+  nothing is dialled.
+- **Losing a proxy never means going direct by itself.** Switching Tor or a proxy
+  off leaves its networks closed until the user presses *Retry now* on each. A
+  proxy that was chosen and whose address is missing or unreadable holds the
+  network as well; it is not read as "no proxy".
+- **The built-in Tor's port asks for a password.** It listens on loopback only,
+  which keeps the network out and not the other programs on the device. The
+  username and password are made up at each start, kept in memory only, and
+  stopping Tor closes every connection it was carrying.
+- **With bridges on, Tor is entered through them or not at all.** A list that is
+  empty, broken or unreadable stops Tor from starting instead of falling back to
+  the public relays, and the networks wait. The list you save is kept in the
+  platform's secret store, and an error names a line by its number, never its
+  contents. Tor itself also notes the bridges it uses among its own files, which
+  are private to the app but not encrypted, so somebody who can read the app's
+  files can learn them. Those notes are in a folder per set of bridges, deleted
+  when you switch bridges off or change them, and looked for again at every launch
+  and every start of Tor in case that did not work. Plain bridges only: they are
+  not on the public list, but they do not disguise the traffic, so a network that
+  inspects it can still tell. Two limits:
+  a fresh install starts Tor on its first launch, before a bridge can be typed in,
+  so open it the first time without a network if that matters; and switching
+  bridges off goes back to the public relays at once.
+- **A server on this machine is dialled directly, and its files are not.** Such a
+  connection never leaves the machine, so it needs no proxy. What is on this
+  machine may be a bouncer or a tunnel, though, so a file offered or uploaded
+  through it goes through whatever proxy is in force, unless the file is on this
+  machine too.
 - **A per-server "Direct" choice is explicit.** It is a selected option, not an
   empty field, so a network is never exempted from the proxy by accident. The
   editor says plainly that such a network will still see the user's address.
+- **Channel passwords live in the platform keychain.** One typed after a channel's
+  name in a network's settings is taken out of the list before the list is saved.
 - **Proxy credentials live in the platform keychain**, alongside the SASL
   password and never in `shared_preferences`. On the Rust side they are held in
   `Zeroizing` and validated to SOCKS5's 1–255 byte range before use. RFC 1929
@@ -97,7 +132,8 @@ only, and every property below is a deliberate one.
   debug log.
 - One copy is unavoidable: the `irc` crate's own config takes the proxy and
   server passwords as plain `String`, which is not zeroized on drop. Noted here
-  rather than papered over; removing it would mean vendoring the crate.
+  rather than papered over; the crate is vendored, but kept to the changes it
+  cannot do without.
 
 ### Outgoing files
 
@@ -139,7 +175,8 @@ send one.
   fallback anywhere on this path, for the same reason there is none on the IRC
   path: a fallback is what would defeat the proxy at the moment it mattered.
   A reverse offer is refused with no proxy too, because listening for one is not
-  built.
+  built. A server on this machine is dialled without the proxy, and there a file
+  can be sent: it is served on loopback only, to a receiver on this machine.
 - **An offer cannot aim the client just anywhere.** The address is the sender's
   choice, so it is checked before anything is dialled or said to them. Loopback
   is refused unless the IRC server is on this machine as well, and unspecified,
@@ -182,6 +219,13 @@ send one.
   ways: the app never opens a received file (the card only shows it in the file
   manager, selected), filenames cannot name a path, a stream or a device
   (`safe_filename`), and nothing is overwritten.
+- **On Android a received file leaves private storage only when you send it
+  out.** Pressing the card asks whether to open or share it, and then Android's
+  own chooser asks with which app; there is no default and nothing opens by
+  itself. The app you pick may read that one file and nothing else. The provider
+  behind it (`ReceivedFiles.kt`) knows only the folder of received files, so the
+  message history beside it cannot be handed out. An app to install (`.apk`) can
+  be shared but is never offered to be opened.
 - **An offer from a stranger cannot be accepted until the stranger has been.**
   A file offer in a message request that is still waiting shows no download
   button; the request is answered first.
@@ -207,9 +251,13 @@ send one.
   without passing through the text above.
 - **A line from an IRC server is limited to 16 KiB.** A longer one ends the
   connection. Without this, a server could exhaust the app's memory by never
-  sending a newline, ahead of every other bound here. The limit is the one change
-  in `core/vendor/irc-proto`, because the `irc` crate builds its line decoder
+  sending a newline, ahead of every other bound here. The limit is in
+  `core/vendor/irc-proto`, because the `irc` crate builds its line decoder
   internally.
+- **One bad line does not end the connection.** Bytes that are not UTF-8 are
+  replaced, and a line that is not a message is skipped. Either used to
+  disconnect the app, so anybody in a shared channel could do it with one
+  message.
 - **Every collection is bounded.** Channels (512), members per channel (20 000),
   topic (1 000 chars), nick (64), channel name (200), people in an XMPP room
   (20 000 besides us), unanswered DCC offers (256). Exceeding a bound stops growth
@@ -320,8 +368,8 @@ against a server actively refusing us (a K-line, a DNSBL listing) that produces 
 burst of immediate retries that looks like an attack. This was caught in live
 testing, where a rejected connection retried in under a second.
 
-Backoff resets only on **successful registration**, not when the socket opens. A
-server that accepts and immediately drops us would otherwise reset the backoff
+Backoff resets only after a connection has been registered for **30 seconds**. A
+server that welcomes us and drops us at once would otherwise reset the backoff
 every cycle and produce a hot loop.
 
 ### XMPP
@@ -621,10 +669,8 @@ dependency automatically.
 
 | Advisory | Crate | Assessment |
 |---|---|---|
-| RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | **Informational — unmaintained, not a vulnerability.** Reached only through the `irc` crate's `cert_path` PEM loading, which is set only by `ServerConfig::extra_root_cert`. A shipped build reaches it only when connecting to its own local server, reading a certificate the app wrote itself. |
 | RUSTSEC-2026-0543 | `chrono` 0.4.x | **Informational — unmaintained, all versions, no known flaw.** We do not depend on it directly. `xmpp-parsers` uses it in `date.rs` to read the date strings in XMPP stanzas, which is text a server chose, so a parsing bug found in it later would have nobody to fix it; `irc` uses it for its own clock. It cannot be replaced from here, because the dates are read inside those two crates, and it goes when they stop using it. The ignore in `core/deny.toml` says the same. |
 | RUSTSEC-2026-0542 | `humantime` 2.4.0 | **Informational — unmaintained, no known flaw.** The advisory was filed alongside `chrono`'s and gives as its reason that `humantime` wraps `chrono`. The locked 2.4.0 does not depend on `chrono` (it is only a dev-dependency of its tests), so that is the advisory's account and not what puts it in our tree; what can be checked is that its repository is in the same `chronotope` organisation. Reached only through arti's crates (`humantime-serde`, `retry-error`), for reading and printing durations. What each of them feeds it has not been audited here. It moves with arti. |
-| RUSTSEC-2026-0459 (CVE-2026-119375) | `libsqlite3-sys` 0.38.2 (bundled SQLite before 3.54.0) | **Real, medium (6.8), local only, and waiting on a fix we cannot make ourselves.** Opening a database file that has a crafted `-wal` file beside it can return uninitialised memory. The app opens only its own message history and Tor's directory cache, both written by the app in its own data folder; it never opens a database that arrived from a server, a file transfer or an import, so there is no way for a stranger to supply one. The fix is `rusqlite` 0.41 or later, and arti (`tor-dirmgr` 0.47 and 0.48) still asks for 0.40 or earlier. It moves when arti does; the ignore in `core/deny.toml` says the same and is to be removed then. |
 
 ### Older releases
 

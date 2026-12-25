@@ -15,6 +15,16 @@
 //! `alice@localhost` would be one account in two places, and a carbon from the
 //! other test's session would look like a bug in this one.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -34,11 +44,11 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 struct StderrLog;
 
 impl log::Log for StderrLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.target().starts_with("tokio_xmpp")
     }
 
-    fn log(&self, record: &log::Record) {
+    fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
             eprintln!("[{}] {}", record.level(), record.args());
         }
@@ -81,11 +91,15 @@ fn account(user: &str, password: &str, rooms: &[&str]) -> XmppConfig {
         jid: format!("{user}@localhost"),
         password: Zeroizing::new(password.to_owned()),
         host: Some("127.0.0.1".to_owned()),
-        port: None,
+        // `XMPP_PORT` moves the host side of the dev server; see dev/compose.yaml.
+        port: std::env::var("XMPP_PORT")
+            .ok()
+            .and_then(|port| port.parse().ok()),
         rooms: rooms.iter().map(|r| (*r).to_owned()).collect(),
         nickname: None,
         extra_root_cert: Some(dev_cert()),
         proxy: None,
+        file_proxy: None,
     }
 }
 

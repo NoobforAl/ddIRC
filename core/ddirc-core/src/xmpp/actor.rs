@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use sasl::common::Credentials;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, oneshot, watch, Notify};
 use tokio::time::sleep;
 use tokio_xmpp::connect::ServerConnector;
 use tokio_xmpp::jid::Jid;
@@ -38,9 +38,10 @@ use tokio_xmpp::parsers::ns;
 use tokio_xmpp::stanzastream::{Connection, Event, StanzaStream, StreamEvent};
 use tokio_xmpp::xmlstream::{StreamHeader, Timeouts};
 use tokio_xmpp::{Error, Stanza};
+use zeroize::Zeroizing;
 
 use crate::api::events::IrcEvent;
-use crate::api::types::ConnectionStatus;
+use crate::api::types::{ConnectionStatus, Route};
 use crate::conn::actor::{ClientCommand, ConnectionHandle};
 use crate::conn::ratelimit::{ReceiveLimiter, SendLimiter};
 use crate::conn::reconnect::Backoff;
@@ -182,6 +183,15 @@ impl Uploads {
         self.running.insert(ticket, task.abort_handle());
     }
 
+    /// Every one there is, waiting or running.
+    fn all(&self) -> Vec<u64> {
+        self.staged
+            .keys()
+            .chain(self.running.keys())
+            .copied()
+            .collect()
+    }
+
     /// Stop one, wherever it has got to. True if there was one to stop.
     fn cancel(&mut self, ticket: u64) -> bool {
         let staged = self.staged.remove(&ticket).is_some();
@@ -241,7 +251,7 @@ enum Report {
 struct Shared {
     /// Whether this connection has ever logged in. Set once, never cleared: an
     /// account that worked this morning is worth resuming this afternoon.
-    ever_online: AtomicBool,
+    ever_online: Arc<AtomicBool>,
     backoff: Mutex<Backoff>,
     /// When the last connection was handed to the stream, or `None` before the
     /// first. See [`STABLE_AFTER`].
@@ -329,6 +339,15 @@ pub(crate) async fn login(
     Ok((features, stream.box_stream()))
 }
 
+/// What logging in takes: who, with what, and where.
+struct Account {
+    connector: DirectTlsConnector,
+    jid: Jid,
+    password: Arc<Zeroizing<String>>,
+    /// The server's name, for explaining a failure.
+    server: String,
+}
+
 /// Log in, and keep trying until it works or it should stop.
 ///
 /// Run by the stream whenever it needs a connection: once at the start, and
@@ -337,13 +356,11 @@ pub(crate) async fn login(
 /// not drop the channel it was given, because the stream treats that as a
 /// crash.
 async fn keep_trying(
-    connector: DirectTlsConnector,
-    jid: Jid,
-    password: String,
-    server: String,
+    account: Account,
     shared: Arc<Shared>,
     reports: mpsc::UnboundedSender<Report>,
     mut slot: oneshot::Sender<Connection>,
+    mut over: watch::Receiver<()>,
 ) {
     // A replacement for a connection that was only just made is not the first
     // try of anything: whatever dropped it is likely to drop this one, so wait
@@ -355,8 +372,7 @@ async fn keep_trying(
             let delay = shared
                 .backoff
                 .lock()
-                .map(|mut backoff| backoff.next_delay())
-                .unwrap_or(Duration::from_secs(30));
+                .map_or(Duration::from_secs(30), |mut backoff| backoff.next_delay());
             let _ = reports.send(Report::Failed {
                 diagnosis: Diagnosis {
                     message: "The server dropped the connection straight after \
@@ -369,7 +385,7 @@ async fn keep_trying(
             tokio::select! {
                 () = sleep(delay) => {}
                 () = shared.retry_now.notified() => {}
-                () = slot.closed() => return,
+                () = abandoned(&mut slot, &mut over) => return shelve(slot),
             }
         } else if let Ok(mut backoff) = shared.backoff.lock() {
             backoff.reset();
@@ -381,9 +397,9 @@ async fn keep_trying(
         attempt += 1;
         let _ = reports.send(Report::Attempt(attempt));
         let outcome = tokio::select! {
-            outcome = login(&connector, &jid, &password) => outcome,
+            outcome = login(&account.connector, &account.jid, &account.password) => outcome,
             // The stream was closed while we were connecting.
-            () = slot.closed() => return,
+            () = abandoned(&mut slot, &mut over) => return shelve(slot),
         };
         let error = match outcome {
             Ok((features, stream)) => {
@@ -394,7 +410,7 @@ async fn keep_trying(
                 let _ = slot.send(Connection {
                     stream,
                     features,
-                    identity: jid,
+                    identity: account.jid,
                 });
                 return;
             }
@@ -402,7 +418,7 @@ async fn keep_trying(
         };
 
         let diagnosis = match &error {
-            LoginError::Xmpp(e) => diagnose::explain(e, &server),
+            LoginError::Xmpp(e) => diagnose::explain(e, &account.server),
             LoginError::NoMechanism(offered) => diagnose::no_acceptable_mechanism(offered),
         };
         let gave_up = !diagnosis.fatal
@@ -421,17 +437,13 @@ async fn keep_trying(
                 diagnosis,
                 retry: None,
             });
-            // Parked until the actor closes the stream, which drops the other
-            // end of the slot.
-            slot.closed().await;
-            return;
+            return shelve(slot);
         }
 
         let delay = shared
             .backoff
             .lock()
-            .map(|mut backoff| backoff.next_delay())
-            .unwrap_or(Duration::from_secs(30));
+            .map_or(Duration::from_secs(30), |mut backoff| backoff.next_delay());
         let _ = reports.send(Report::Failed {
             diagnosis,
             retry: Some((delay, attempt + 1)),
@@ -439,9 +451,37 @@ async fn keep_trying(
         tokio::select! {
             () = sleep(delay) => {}
             () = shared.retry_now.notified() => {}
-            () = slot.closed() => return,
+            () = abandoned(&mut slot, &mut over) => return shelve(slot),
         }
     }
+}
+
+/// Resolves once nobody wants the connection being made for `slot` any more.
+///
+/// `slot` alone does not say so. The library only looks up from a slot it is
+/// waiting on when the slot answers, so closing a stream that is still
+/// connecting neither closes the slot nor cancels anything: an account
+/// disconnected while it was dialling went on dialling, and logged in. `over`
+/// is the actor's own word for it, given by dropping the other end.
+async fn abandoned(slot: &mut oneshot::Sender<Connection>, over: &mut watch::Receiver<()>) {
+    tokio::select! {
+        () = slot.closed() => {}
+        _ = over.changed() => {}
+    }
+}
+
+/// Leave a slot unanswered for good.
+///
+/// Dropping it is how the library is told that a connection cannot be made, and
+/// its answer to that is to panic. So the one small task waiting on it is left
+/// waiting, holding nothing: the socket went with the attempt, and the password
+/// with the actor.
+#[allow(
+    clippy::mem_forget,
+    reason = "running its destructor is the panic this avoids"
+)]
+fn shelve(slot: oneshot::Sender<Connection>) {
+    std::mem::forget(slot);
 }
 
 /// How one run of the connection ended.
@@ -450,6 +490,8 @@ enum Ended {
     Quit,
     /// It stopped for a reason retrying will not change. Waits to be asked.
     Stopped,
+    /// The way out changed. Dial again at once, or hold; nothing went wrong.
+    Rerouted,
 }
 
 struct Actor {
@@ -460,6 +502,11 @@ struct Actor {
     /// Events dropped because the UI was not keeping up.
     dropped_events: u64,
     last_drop_report: Instant,
+    /// Why no connection may be made, while that is so. See [`Route::Hold`].
+    held: Option<String>,
+    /// See [`Shared::ever_online`]. Here because a change of route ends one run
+    /// and starts another, and the account has worked all the same.
+    ever_online: Arc<AtomicBool>,
 }
 
 impl Actor {
@@ -472,7 +519,34 @@ impl Actor {
             send_limiter: SendLimiter::new(now),
             dropped_events: 0,
             last_drop_report: now,
+            held: None,
+            ever_online: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Take on another way out. True if it differs from the one in use. The IRC
+    /// side's rule, for the same command.
+    fn set_route(&mut self, route: Route) -> bool {
+        match route {
+            Route::Hold { reason } => {
+                if self.held.as_ref() == Some(&reason) {
+                    return false;
+                }
+                self.held = Some(reason);
+            }
+            Route::Open { proxy, file_proxy } => {
+                if self.held.is_none()
+                    && self.config.proxy == proxy
+                    && self.config.file_proxy == file_proxy
+                {
+                    return false;
+                }
+                self.config.proxy = proxy;
+                self.config.file_proxy = file_proxy;
+                self.held = self.config.validate().err().map(|e| e.to_string());
+            }
+        }
+        true
     }
 
     /// Hand an event to the UI. False once nobody is listening.
@@ -504,24 +578,54 @@ impl Actor {
             self.fatal(error.to_string());
             return;
         }
+        // Kept across a change of route, so the new connection knows which rooms
+        // it was in and where to catch up from, as it would after a dropped one.
+        let mut session = None;
         loop {
-            match self.connect_once(&mut commands).await {
+            if let Some(reason) = self.held.clone() {
+                if !self.status(ConnectionStatus::Disconnected, Some(reason))
+                    || !self.wait_to_be_asked(&mut commands).await
+                {
+                    return;
+                }
+                continue;
+            }
+            match self.connect_once(&mut commands, &mut session).await {
                 Ended::Quit => return,
+                Ended::Rerouted => {}
                 Ended::Stopped => {
-                    // Wait to be asked, as the IRC side does after a refusal.
-                    loop {
-                        match commands.recv().await {
-                            Some(ClientCommand::Reconnect) => break,
-                            Some(ClientCommand::Disconnect { .. }) | None => return,
-                            Some(_) => {
-                                if !self.emit(IrcEvent::Error {
-                                    message: "Not connected.".to_owned(),
-                                    fatal: false,
-                                }) {
-                                    return;
-                                }
-                            }
-                        }
+                    session = None;
+                    self.ever_online.store(false, Ordering::Relaxed);
+                    if !self.wait_to_be_asked(&mut commands).await {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stopped: do nothing until a command says to try again, as the IRC side
+    /// does after a refusal. False when the user is done with this connection.
+    async fn wait_to_be_asked(&mut self, commands: &mut mpsc::Receiver<ClientCommand>) -> bool {
+        loop {
+            match commands.recv().await {
+                Some(ClientCommand::Reconnect) => return true,
+                Some(ClientCommand::Disconnect { .. }) | None => return false,
+                Some(ClientCommand::SetRoute(route)) => {
+                    if self.set_route(route) {
+                        return true;
+                    }
+                }
+                // Sent by the app and not by a person, and sent again once online.
+                Some(
+                    ClientCommand::SetAvailability { .. } | ClientCommand::CatchUpChats { .. },
+                ) => {}
+                Some(_) => {
+                    if !self.emit(IrcEvent::Error {
+                        message: "Not connected, so that was not sent.".to_owned(),
+                        fatal: false,
+                    }) {
+                        return false;
                     }
                 }
             }
@@ -529,7 +633,11 @@ impl Actor {
     }
 
     /// One connection, from the first attempt until it ends for good.
-    async fn connect_once(&mut self, commands: &mut mpsc::Receiver<ClientCommand>) -> Ended {
+    async fn connect_once(
+        &mut self,
+        commands: &mut mpsc::Receiver<ClientCommand>,
+        kept: &mut Option<Session>,
+    ) -> Ended {
         if !self.status(ConnectionStatus::Connecting, None) {
             return Ended::Quit;
         }
@@ -540,7 +648,7 @@ impl Actor {
                 return Ended::Stopped;
             }
         };
-        let Some(mut session) = Session::new(&self.config) else {
+        let Some(mut session) = kept.take().or_else(|| Session::new(&self.config)) else {
             self.fatal("The account address is not valid.".to_owned());
             return Ended::Stopped;
         };
@@ -551,7 +659,7 @@ impl Actor {
         let server = self.config.dial_host().unwrap_or_default();
 
         let shared = Arc::new(Shared {
-            ever_online: AtomicBool::new(false),
+            ever_online: self.ever_online.clone(),
             backoff: Mutex::new(Backoff::default()),
             last_up: Mutex::new(None),
             retry_now: Notify::new(),
@@ -560,19 +668,30 @@ impl Actor {
         let (upload_tx, mut upload_reports) = mpsc::unbounded_channel();
         let mut uploads = Uploads::new(connector.clone(), upload_tx);
 
-        let password = self.config.password.to_string();
+        // The library keeps what it is given to reconnect with for as long as it
+        // likes, so it is given something that stops working when we are done.
+        let password = Arc::new(self.config.password.clone());
+        let lent = Arc::downgrade(&password);
+        let (alive, over) = watch::channel(());
         let mut stream = {
             let shared = shared.clone();
             StanzaStream::new(
                 Box::new(move |_, slot| {
+                    let Some(password) = lent.upgrade() else {
+                        return shelve(slot);
+                    };
+                    let account = Account {
+                        connector: connector.clone(),
+                        jid: jid.clone(),
+                        password,
+                        server: server.clone(),
+                    };
                     tokio::spawn(keep_trying(
-                        connector.clone(),
-                        jid.clone(),
-                        password.clone(),
-                        server.clone(),
+                        account,
                         shared.clone(),
                         report_tx.clone(),
                         slot,
+                        over.clone(),
                     ));
                 }),
                 STREAM_QUEUE,
@@ -584,6 +703,8 @@ impl Actor {
         // about, and holding one back behind a paragraph of chat would stall
         // joining a room.
         let mut paced: VecDeque<Stanza> = VecDeque::new();
+        // Whether there is a connection to say goodbye on.
+        let mut online = false;
 
         let ended = loop {
             if self.events.is_closed() {
@@ -601,6 +722,18 @@ impl Actor {
                             break Ended::Quit;
                         }
                         ClientCommand::Reconnect => shared.retry_now.notify_one(),
+                        ClientCommand::SetRoute(route) => {
+                            if self.set_route(route) {
+                                // Each upload is on a connection of its own, made
+                                // the old way.
+                                for id in uploads.all() {
+                                    uploads.cancel(id);
+                                    let fx = session.upload_finished(id, Err(CANCELLED.to_owned()));
+                                    self.apply(fx, &stream, &mut paced, &mut uploads).await;
+                                }
+                                break Ended::Rerouted;
+                            }
+                        }
                         ClientCommand::SendFile { target, path } => {
                             let fx = self.begin_upload(&mut session, &mut uploads, &target, &path).await;
                             self.apply(fx, &stream, &mut paced, &mut uploads).await;
@@ -628,6 +761,7 @@ impl Actor {
                             // succeeds says nothing about whether the connection
                             // lasts. See `STABLE_AFTER`.
                             shared.ever_online.store(true, Ordering::Relaxed);
+                            online = true;
                             self.status(ConnectionStatus::Connected, None);
                             if let Ok(bound) = bound_jid.try_into_full() {
                                 let fx = session.on_online(&bound);
@@ -635,12 +769,14 @@ impl Actor {
                             }
                         }
                         Event::Stream(StreamEvent::Suspended) => {
+                            online = false;
                             self.status(
                                 ConnectionStatus::Reconnecting { retry_in_secs: 0, attempt: 1 },
                                 Some("The connection was lost; resuming.".to_owned()),
                             );
                         }
                         Event::Stream(StreamEvent::Resumed) => {
+                            online = true;
                             self.status(ConnectionStatus::Connected, None);
                         }
                         Event::Stanza(stanza) => {
@@ -685,14 +821,18 @@ impl Actor {
             }
         };
 
-        // Closing says goodbye properly and cancels any reconnection still
-        // pending, which is also what wakes a parked login task.
-        if matches!(ended, Ended::Quit) {
-            stream.close().await;
-        } else {
+        // Ends an attempt still being made, socket and all.
+        drop(alive);
+        drop(password);
+        // Closing says goodbye properly. Only with somebody to say it to: with
+        // no connection there is nothing for it to wait on, and it would wait.
+        if online {
             tokio::time::timeout(Duration::from_secs(5), stream.close())
                 .await
                 .ok();
+        }
+        if matches!(ended, Ended::Rerouted) {
+            *kept = Some(session);
         }
         ended
     }
@@ -758,8 +898,7 @@ impl Actor {
         };
         let name = std::path::Path::new(path)
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
+            .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
         let (ticket, fx) = session.begin_upload(target, &name, metadata.len());
         if let Some(ticket) = ticket {
             uploads
@@ -832,6 +971,7 @@ impl Actor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::types::ProxyConfig;
 
     #[test]
     fn stopping_an_upload_says_what_stopping_a_dcc_transfer_says() {
@@ -853,7 +993,7 @@ mod tests {
         assert!(flapped(Some(up), up + Duration::from_secs(5)));
         assert!(flapped(
             Some(up),
-            up + STABLE_AFTER - Duration::from_millis(1)
+            up + STABLE_AFTER.saturating_sub(Duration::from_millis(1))
         ));
     }
 
@@ -869,5 +1009,149 @@ mod tests {
         let up = Instant::now() + Duration::from_secs(10);
         // `now` earlier than `up`: saturates to no time at all, which is flapping.
         assert!(flapped(Some(up), Instant::now()));
+    }
+
+    // ---------------------------------------------------------------------
+    // The way out.
+    //
+    // A listener stands in for the server and another for the proxy, and what
+    // is held is which of them gets a connection. Neither ever answers, so the
+    // dial stays open and nothing depends on timing.
+    // ---------------------------------------------------------------------
+
+    async fn listening() -> (tokio::net::TcpListener, u16) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    fn socks(port: u16) -> ProxyConfig {
+        ProxyConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            ..Default::default()
+        }
+    }
+
+    fn through(port: u16) -> ClientCommand {
+        ClientCommand::SetRoute(Route::Open {
+            proxy: Some(socks(port)),
+            file_proxy: None,
+        })
+    }
+
+    fn hold() -> ClientCommand {
+        ClientCommand::SetRoute(Route::Hold {
+            reason: "Tor is starting.".to_owned(),
+        })
+    }
+
+    async fn dialled(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        tokio::time::timeout(Duration::from_secs(10), listener.accept())
+            .await
+            .expect("should have been dialled")
+            .unwrap()
+            .0
+    }
+
+    /// Whether nothing dials `listener` for a while.
+    async fn left_alone(listener: &tokio::net::TcpListener) -> bool {
+        tokio::time::timeout(Duration::from_millis(1500), listener.accept())
+            .await
+            .is_err()
+    }
+
+    /// Whether the far end of `socket` goes away, whatever it says first.
+    async fn is_cut(mut socket: tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut bytes = [0u8; 1024];
+            while !matches!(socket.read(&mut bytes).await, Ok(0) | Err(_)) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    fn account(port: u16) -> XmppConfig {
+        XmppConfig {
+            jid: "alice@example.org".to_owned(),
+            password: "hunter2".to_owned().into(),
+            host: Some("127.0.0.1".to_owned()),
+            port: Some(port),
+            rooms: Vec::new(),
+            nickname: None,
+            extra_root_cert: None,
+            proxy: None,
+            file_proxy: None,
+        }
+    }
+
+    async fn wait_until_stopped(rx: &mut mpsc::Receiver<IrcEvent>) -> String {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while let Some(event) = rx.recv().await {
+                if let IrcEvent::Status {
+                    status: ConnectionStatus::Disconnected,
+                    detail,
+                } = event
+                {
+                    return detail.unwrap_or_default();
+                }
+            }
+            panic!("the actor ended");
+        })
+        .await
+        .expect("the actor should say it stopped")
+    }
+
+    #[tokio::test]
+    async fn a_new_proxy_ends_the_direct_connection_and_is_dialled_instead() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, _rx) = spawn(account(server_port));
+        let direct = dialled(&server).await;
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(is_cut(direct).await, "the direct connection is still up");
+        assert!(left_alone(&server).await, "it went direct again");
+
+        handle.send(through(proxy_port)).await.unwrap();
+        assert!(left_alone(&proxy).await, "it reconnected for nothing");
+    }
+
+    #[tokio::test]
+    async fn disconnect_ends_a_login_that_is_still_being_made() {
+        let (server, server_port) = listening().await;
+        let (handle, mut rx) = spawn(account(server_port));
+        let dialling = dialled(&server).await;
+        handle
+            .send(ClientCommand::Disconnect { reason: None })
+            .await
+            .unwrap();
+        assert!(is_cut(dialling).await, "it would still have logged in");
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await;
+        assert!(ended.is_ok(), "the actor should have ended");
+        assert!(left_alone(&server).await);
+    }
+
+    #[tokio::test]
+    async fn a_held_connection_closes_and_dials_nothing_until_given_a_route() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = spawn(account(server_port));
+        let direct = dialled(&server).await;
+
+        handle.send(hold()).await.unwrap();
+        assert_eq!(wait_until_stopped(&mut rx).await, "Tor is starting.");
+        assert!(is_cut(direct).await);
+        handle.send(ClientCommand::Reconnect).await.unwrap();
+        assert!(left_alone(&server).await, "held, and it dialled");
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(left_alone(&server).await);
     }
 }

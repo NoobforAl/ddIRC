@@ -20,7 +20,7 @@ use crate::widgets::{self, age, bold, clip, clock, dim, help_lines, ACCENT};
 const LOG_MIN_HEIGHT: u16 = 26;
 const LOG_ROWS: u16 = 8;
 
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame<'_>, app: &App) {
     let area = frame.area();
     let log_rows = if app.tab != Tab::Log && area.height >= LOG_MIN_HEIGHT {
         LOG_ROWS
@@ -71,7 +71,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
 }
 
-fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_header(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let s = &app.snapshot;
     let online = s.users.iter().filter(|u| u.registered).count();
     let summary = Line::from(vec![
@@ -97,7 +97,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(vec![summary, connect]), area);
 }
 
-fn draw_tabs(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_tabs(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let online = app.snapshot.users.iter().filter(|u| u.registered).count();
     let titles = [
         format!("1 Users ({online})"),
@@ -131,7 +131,7 @@ fn pane(title: String, active: bool) -> Block<'static> {
 
 // -------------------------------------------------------------------- users
 
-fn draw_users(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_users(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let online = app.snapshot.users.iter().filter(|u| u.registered).count();
     let mut title = format!(" Users ({online}) ");
     if !app.snapshot.banned.is_empty() {
@@ -187,7 +187,7 @@ fn draw_users(frame: &mut Frame, area: Rect, app: &App) {
 
 // ----------------------------------------------------------------- channels
 
-fn draw_channels(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_channels(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let [left, right] =
         Layout::horizontal([Constraint::Percentage(55), Constraint::Min(20)]).areas(area);
     let list_active = app.focus == Focus::Channels;
@@ -236,7 +236,7 @@ fn draw_channels(frame: &mut Frame, area: Rect, app: &App) {
         frame.render_stateful_widget(table, left, &mut state);
     }
 
-    let (title, items): (String, Vec<ListItem>) = match app.selected_channel() {
+    let (title, items): (String, Vec<ListItem<'_>>) = match app.selected_channel() {
         Some(channel) => (
             format!(" {} — {} ", channel.name, channel.members.len()),
             channel
@@ -288,7 +288,7 @@ fn log_row(line: &LogLine, width: usize) -> Line<'static> {
     ])
 }
 
-fn draw_log(frame: &mut Frame, area: Rect, app: &App, title: &str) {
+fn draw_log(frame: &mut Frame<'_>, area: Rect, app: &App, title: &str) {
     let mut block = pane(title.to_owned(), app.tab == Tab::Log);
     if app.log_scroll > 0 {
         block = block.title_bottom(
@@ -302,7 +302,7 @@ fn draw_log(frame: &mut Frame, area: Rect, app: &App, title: &str) {
     let inner = block.inner(area);
     let end = app.log.len().saturating_sub(app.log_scroll);
     let start = end.saturating_sub(inner.height as usize);
-    let rows: Vec<Line> = app
+    let rows: Vec<Line<'_>> = app
         .log
         .range(start..end)
         .map(|l| log_row(l, inner.width as usize))
@@ -312,7 +312,7 @@ fn draw_log(frame: &mut Frame, area: Rect, app: &App, title: &str) {
 
 // ------------------------------------------------------------ bar and hints
 
-fn draw_bar(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_bar(frame: &mut Frame<'_>, area: Rect, app: &App) {
     if let Some(input) = &app.bar {
         let composer = Composer {
             input,
@@ -339,7 +339,7 @@ fn draw_bar(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn draw_hints(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_hints(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let hints = match (app.tab, app.focus) {
         _ if app.bar.is_some() => "Enter run · Esc cancel",
         (Tab::Users, _) => {
@@ -362,7 +362,7 @@ fn draw_hints(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-fn draw_help(frame: &mut Frame, app: &App) {
+fn draw_help(frame: &mut Frame<'_>, app: &App) {
     let mut lines = vec![
         Line::styled("Commands (press : first)", bold()),
         Line::raw(""),

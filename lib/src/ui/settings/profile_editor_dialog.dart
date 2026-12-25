@@ -165,6 +165,36 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
 
   bool get _isNew => widget.profile == null;
 
+  /// Made once, so that saving a second time replaces the first.
+  late final String _id = widget.profile?.id ?? ProfileStore.newId();
+
+  Route<dynamic>? _route;
+
+  /// The channels with a password stored, by lower-case name. Which, and not
+  /// what it is.
+  Set<String> _keyedChannels = const {};
+
+  /// What the channel passwords come to once this is saved, or null to leave
+  /// them alone: the ones just typed, over the stored ones of the channels
+  /// that are still here.
+  Future<Map<String, String>?> _channelKeys(ProfileStore store) async {
+    if (_protocol == NetworkProtocol.xmpp) return null;
+    final entries = parseChannels(_text(_Input.channels))
+        .map(splitChannel)
+        .toList();
+    final typed = {for (final (name, key) in entries) name.toLowerCase(): ?key};
+    final stored = _isNew
+        ? const <String, String>{}
+        : await store.channelKeysFor(_id);
+    final names = {for (final (name, _) in entries) name.toLowerCase()};
+    final kept = {
+      for (final MapEntry(:key, :value) in stored.entries)
+        if (names.contains(key)) key: value,
+    };
+    if (typed.isEmpty && kept.length == stored.length) return null;
+    return {...kept, ...typed};
+  }
+
   /// Which protocol this account speaks.
   ///
   /// Chosen when adding and not offered again afterwards: switching a saved
@@ -180,7 +210,25 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   late final Map<_Input, String> _opened;
 
   /// Whether leaving now would throw away something the user typed.
+  ///
+  /// Not once it has been saved, which it can have been with the dialog still
+  /// open: see [_save].
   bool get _dirty =>
+      !_saved &&
+      (_changed || _proxy.passwordTouched || _proxyFields() != _openedProxy);
+
+  bool _saved = false;
+
+  /// The proxy form as one value, to compare with what it opened with.
+  String _proxyFields() => ProxyField.values
+      .where((f) => f != ProxyField.password)
+      .map(_proxy.text)
+      .join('\n');
+  late final String _openedProxy;
+
+  bool get _changed =>
+      _proxyMode != (widget.profile?.proxyMode ?? ProxyMode.followDefault) ||
+      _personaId != widget.profile?.personaId ||
       _protocol != (widget.profile?.protocol ?? NetworkProtocol.irc) ||
       _autoConnect != (widget.profile?.autoConnect ?? false) ||
       _fields.entries.any((e) => e.value.text != _opened[e.key]);
@@ -231,6 +279,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   void initState() {
     super.initState();
     _opened = {for (final e in _fields.entries) e.key: e.value.text};
+    _openedProxy = _proxyFields();
     // Open from the start when this profile already has an answer in there.
     // A disclosure that hides a setting the user themselves configured is a
     // setting they will conclude has been lost.
@@ -248,6 +297,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
       entry.value.addListener(() {
         if (!mounted) return;
         setState(() {
+          _saved = false;
           _errors.remove(entry.key);
           if (_secretInputs.contains(entry.key)) {
             _touchedSecrets.add(entry.key);
@@ -281,6 +331,8 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final route = _route ??= ModalRoute.of(context);
+    if (route != null) unsavedWork[route] = () => _dirty;
     final profile = widget.profile;
     if (profile == null || _askedTheKeychain) return;
     _askedTheKeychain = true;
@@ -296,6 +348,15 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
         }
       }),
     );
+    if (!profile.isXmpp && profile.channels.isNotEmpty) {
+      unawaited(
+        store.channelKeysFor(profile.id).then((keys) {
+          if (mounted && keys.isNotEmpty) {
+            setState(() => _keyedChannels = keys.keys.toSet());
+          }
+        }),
+      );
+    }
     unawaited(
       store.nickservPasswordFor(profile.id).then((value) {
         if (mounted && value != null) {
@@ -310,6 +371,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
 
   @override
   void dispose() {
+    unsavedWork.remove(_route);
     for (final c in _fields.values) {
       c.dispose();
     }
@@ -392,7 +454,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     final host = _text(_Input.host);
     final name = _text(_Input.name);
     return Profile(
-      id: widget.profile?.id ?? ProfileStore.newId(),
+      id: _id,
       // An unnamed profile takes the host, so the rail always has something
       // to show and the user is never forced to invent a label.
       name: name.isEmpty ? host : name,
@@ -445,8 +507,9 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     String? touched(_Input field) =>
         _touchedSecrets.contains(field) ? _fields[field]!.text : null;
 
+    final bool kept;
     try {
-      await store.save(
+      kept = await store.save(
         _build(),
         password: touched(_Input.password),
         proxyPassword: _proxyMode == ProxyMode.custom
@@ -454,6 +517,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
             : null,
         serverPassword: touched(_Input.serverPassword),
         nickservPassword: touched(_Input.nickservPassword),
+        channelKeys: await _channelKeys(store),
       );
     } catch (e) {
       if (!mounted) return;
@@ -466,6 +530,18 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     }
 
     if (!mounted) return;
+    if (!kept) {
+      setState(() {
+        _busy = false;
+        _saved = true;
+        _testFailed = true;
+        _testNote =
+            'Saved, but this device would not store or clear a password. An old '
+            'one will not be used, but may still be on the device. Save again '
+            'to retry.';
+      });
+      return;
+    }
     Navigator.of(context).pop(
       thenConnect
           ? ProfileEditorResult.savedAndConnect
@@ -791,8 +867,18 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
                   help:
                       'Joined automatically whenever this network connects. They '
                       'fill the channel list rather than opening a tab each, so '
-                      'saving a dozen does not mean landing in a dozen.',
+                      'saving a dozen does not mean landing in a dozen.\n\n'
+                      'For a channel with a password, write it after the name: '
+                      '#team secret. It is kept in the platform keychain and '
+                      'not shown here again.',
                 ),
+                if (_channelList()
+                        .where((c) => _keyedChannels.contains(c.toLowerCase()))
+                        .toList()
+                    case final keyed when keyed.isNotEmpty)
+                  SettingsNote(
+                    text: 'Password stored for ${keyed.join(', ')}.',
+                  ),
                 _suggestedChannels(t),
                 SettingsSwitch(
                   label: 'Connect at launch',
@@ -968,7 +1054,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     final address = _text(_Input.nick);
     final name = _text(_Input.name);
     return Profile(
-      id: widget.profile?.id ?? ProfileStore.newId(),
+      id: _id,
       protocol: NetworkProtocol.xmpp,
       // An unnamed account takes its address, so the rail always has something
       // to show.
@@ -1167,17 +1253,23 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
       return SettingsActions(children: [?delete, plainSave, test, save]);
     }
 
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           save,
-          const SizedBox(height: 8),
-          test,
-          const SizedBox(height: 8),
-          plainSave,
-          if (delete != null) ...[
+          // One button while the on-screen keyboard is up. All of them left a
+          // strip of the form two fields high, and put the field being typed
+          // in behind them. They are back as soon as the keyboard is gone.
+          if (!typing) ...[
+            const SizedBox(height: 8),
+            test,
+            const SizedBox(height: 8),
+            plainSave,
+          ],
+          if (delete != null && !typing) ...[
             const SizedBox(height: 12),
             const Divider(height: Tokens.hairline),
             const SizedBox(height: 12),
@@ -1296,7 +1388,16 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   }
 
   /// The channels field, parsed. The same split the profile is built with.
-  List<String> _channelList() => parseChannels(_text(_Input.channels));
+  ///
+  /// Names only on IRC: the profile is written to the app's settings, and a
+  /// password typed after a name goes to the keychain instead. See
+  /// [_channelKeys].
+  List<String> _channelList() {
+    final entries = parseChannels(_text(_Input.channels));
+    return _protocol == NetworkProtocol.xmpp
+        ? entries
+        : [for (final entry in entries) splitChannel(entry).$1];
+  }
 
   /// Add or remove one channel, leaving every other entry where it was.
   ///
@@ -1306,7 +1407,8 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   /// field's own listener calls setState, which repaints the chips.
   void _toggleChannel(String name) {
     _fields[_Input.channels]!.text = toggleChannel(
-      _channelList(),
+      // As typed, so that a password already entered stays.
+      parseChannels(_text(_Input.channels)),
       name,
     ).join(', ');
   }

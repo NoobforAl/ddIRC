@@ -3,6 +3,8 @@ package dev.ddirc.ddirc
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.View
+import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -52,6 +54,19 @@ class MainActivity : FlutterFragmentActivity() {
         // engine under the id above and throws if nothing is there.
         AppEngine.warm(this)
         super.onCreate(savedInstanceState)
+    }
+
+    /**
+     * No frame around the whole app when it is used from a keyboard.
+     *
+     * To Android the app is one view, and a focused view is outlined whenever
+     * the last input was a key rather than a touch. What has the focus inside
+     * that view is Flutter's to show, and it does.
+     */
+    override fun onStart() {
+        super.onStart()
+        findViewById<View>(FlutterFragment.FLUTTER_VIEW_ID)
+            ?.defaultFocusHighlightEnabled = false
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

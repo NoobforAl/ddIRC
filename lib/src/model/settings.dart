@@ -76,6 +76,9 @@ class AppSettings extends ChangeNotifier {
   /// conversation goes back to.
   static const _kMuteUntilPrefix = 'muteUntil.';
 
+  /// What a conversation muted without end was set to before.
+  static const _kBeforeMutePrefix = 'beforeMute.';
+
   /// People whose lines are hidden in channels, without blocking them.
   static const _kMutedNickPrefix = 'mutedNick.';
 
@@ -376,21 +379,45 @@ class AppSettings extends ChangeNotifier {
   /// [NotifyLevel.none] level itself.
   void muteFor(String profileId, String conversation, Duration? duration) {
     if (duration == null) {
-      _clearMuteUntil(_notifyKey(profileId, conversation));
+      final key = _notifyKey(profileId, conversation);
+      _clearMuteUntil(key);
+      final before = notifyFor(profileId, conversation);
       setNotifyFor(profileId, conversation, NotifyLevel.none);
+      if (before != NotifyLevel.none) {
+        unawaited(_prefs?.setString('$_kBeforeMutePrefix$key', before.name));
+      }
       return;
     }
     final key = _notifyKey(profileId, conversation);
     final until = DateTime.now().add(duration).millisecondsSinceEpoch;
     _muteUntil[key] = until;
-    _prefs?.setInt('$_kMuteUntilPrefix$key', until);
+    unawaited(_prefs?.setInt('$_kMuteUntilPrefix$key', until));
     _scheduleMuteExpiry();
+    notifyListeners();
+  }
+
+  /// End a mute of either kind, and go back to the level it covered: a channel
+  /// set to mentions only does not come back asking about every message.
+  void unmute(String profileId, String conversation) {
+    final key = _notifyKey(profileId, conversation);
+    _clearMuteUntil(key);
+    _scheduleMuteExpiry();
+    if (notifyFor(profileId, conversation) == NotifyLevel.none) {
+      final before = _prefs?.getString('$_kBeforeMutePrefix$key');
+      setNotifyFor(
+        profileId,
+        conversation,
+        before == NotifyLevel.mentions.name
+            ? NotifyLevel.mentions
+            : NotifyLevel.all,
+      );
+    }
     notifyListeners();
   }
 
   void _clearMuteUntil(String key) {
     if (_muteUntil.remove(key) != null) {
-      _prefs?.remove('$_kMuteUntilPrefix$key');
+      unawaited(_prefs?.remove('$_kMuteUntilPrefix$key'));
     }
   }
 
@@ -436,9 +463,9 @@ class AppSettings extends ChangeNotifier {
     final key = _scopedKey(profileId, nick);
     if (muted ? !_mutedNicks.add(key) : !_mutedNicks.remove(key)) return;
     if (muted) {
-      _prefs?.setBool('$_kMutedNickPrefix$key', true);
+      unawaited(_prefs?.setBool('$_kMutedNickPrefix$key', true));
     } else {
-      _prefs?.remove('$_kMutedNickPrefix$key');
+      unawaited(_prefs?.remove('$_kMutedNickPrefix$key'));
     }
     notifyListeners();
   }
@@ -453,12 +480,13 @@ class AppSettings extends ChangeNotifier {
       notifyListeners();
     }
     if (notifyFor(profileId, conversation) == level) return;
+    unawaited(_prefs?.remove('$_kBeforeMutePrefix$key'));
     if (level == NotifyLevel.all) {
       _notify.remove(key);
-      _prefs?.remove('$_kNotifyPrefix$key');
+      unawaited(_prefs?.remove('$_kNotifyPrefix$key'));
     } else {
       _notify[key] = level;
-      _prefs?.setString('$_kNotifyPrefix$key', level.name);
+      unawaited(_prefs?.setString('$_kNotifyPrefix$key', level.name));
     }
     notifyListeners();
   }
@@ -495,15 +523,17 @@ class AppSettings extends ChangeNotifier {
   void block(String profileId, String nick) {
     final key = _scopedKey(profileId, nick);
     if (!_blocked.add(key)) return;
-    _prefs?.setBool('$_kBlockedPrefix$key', true);
-    if (_accepted.remove(key)) _prefs?.remove('$_kAcceptedPrefix$key');
+    unawaited(_prefs?.setBool('$_kBlockedPrefix$key', true));
+    if (_accepted.remove(key)) {
+      unawaited(_prefs?.remove('$_kAcceptedPrefix$key'));
+    }
     notifyListeners();
   }
 
   void unblock(String profileId, String nick) {
     final key = _scopedKey(profileId, nick);
     if (!_blocked.remove(key)) return;
-    _prefs?.remove('$_kBlockedPrefix$key');
+    unawaited(_prefs?.remove('$_kBlockedPrefix$key'));
     notifyListeners();
   }
 
@@ -511,8 +541,8 @@ class AppSettings extends ChangeNotifier {
   void accept(String profileId, String nick) {
     final key = _scopedKey(profileId, nick);
     if (!_accepted.add(key)) return;
-    _prefs?.setBool('$_kAcceptedPrefix$key', true);
-    if (_blocked.remove(key)) _prefs?.remove('$_kBlockedPrefix$key');
+    unawaited(_prefs?.setBool('$_kAcceptedPrefix$key', true));
+    if (_blocked.remove(key)) unawaited(_prefs?.remove('$_kBlockedPrefix$key'));
     notifyListeners();
   }
 
@@ -530,6 +560,7 @@ class AppSettings extends ChangeNotifier {
     for (final key in levels) {
       _notify.remove(key);
       await _prefs?.remove('$_kNotifyPrefix$key');
+      await _prefs?.remove('$_kBeforeMutePrefix$key');
       changed = true;
     }
 
@@ -569,9 +600,9 @@ class AppSettings extends ChangeNotifier {
     // Fire and forget: the in-memory value is already authoritative, so a slow
     // or failing write never blocks the switch from moving.
     if (value is bool) {
-      _prefs?.setBool(key, value);
+      unawaited(_prefs?.setBool(key, value));
     } else if (value is String) {
-      _prefs?.setString(key, value);
+      unawaited(_prefs?.setString(key, value));
     }
     notifyListeners();
   }

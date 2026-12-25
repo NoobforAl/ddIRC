@@ -35,19 +35,22 @@
 //!
 //! [Arti]: https://gitlab.torproject.org/tpo/core/arti
 
+mod bridges;
 mod socks;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arti_client::config::TorClientConfigBuilder;
 use arti_client::{BootstrapBehavior, TorClient};
 use futures_util::StreamExt;
 use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tor_rtcompat::PreferredRuntime;
+
+pub use bridges::{parse as parse_bridges, BridgeError};
 
 /// What went wrong starting Tor.
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +64,9 @@ pub enum TorError {
 
     #[error("Tor could not open a local port to listen on: {0}")]
     Listen(#[source] std::io::Error),
+
+    #[error("Tor was not started, because its bridges cannot be used. {0}")]
+    Bridges(#[from] BridgeError),
 
     #[error("Tor could not be started: {0}")]
     Start(String),
@@ -102,16 +108,53 @@ impl TorStatus {
     }
 }
 
+/// What a client must say to use the listener. Made up at every start, never
+/// stored, and known only to this process.
+#[derive(Clone)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+impl Credentials {
+    fn random() -> Result<Self, TorError> {
+        let mut bytes = [0u8; 32];
+        rustls::crypto::aws_lc_rs::default_provider()
+            .secure_random
+            .fill(&mut bytes)
+            .map_err(|_| TorError::Start("no randomness from the system".to_owned()))?;
+        Ok(Credentials {
+            username: "ddirc".to_owned(),
+            password: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        })
+    }
+
+    fn accepts(&self, username: &[u8], password: &[u8]) -> bool {
+        username == self.username.as_bytes() && password == self.password.as_bytes()
+    }
+}
+
+impl std::fmt::Debug for Credentials {
+    /// Redacted, so a stray `{:?}` cannot put the password in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credentials(<redacted>)")
+    }
+}
+
 /// A running embedded Tor, and the loopback port it answers SOCKS5 on.
 ///
-/// Dropping this stops it: the tasks are aborted and the listener closes, so
-/// there is no way to leave a proxy running that nothing owns.
+/// Dropping this stops it: its runtime goes and the listener with it, so there
+/// is no way to leave a proxy running that nothing owns.
 pub struct TorService {
+    /// Tor's own, and the only thing that can end all of it. Arti starts tasks
+    /// that belong to nobody outside it, and on the app's runtime those outlived
+    /// the client: a stopped Tor kept its files open, and its connections until
+    /// they ran out by themselves. `None` only while being taken down.
+    runtime: Option<Runtime>,
     port: u16,
+    credentials: Credentials,
     status: watch::Receiver<TorStatus>,
-    tasks: Vec<JoinHandle<()>>,
-    /// Held so the client outlives the tasks using it, and so `stop` is the
-    /// only thing that ends it.
+    /// Held so the client outlives the tasks using it.
     _client: Arc<TorClient<PreferredRuntime>>,
 }
 
@@ -127,11 +170,52 @@ impl TorService {
     /// Instead the port exists immediately and the client is set to bootstrap
     /// on demand, so a connection made before Tor is ready waits for it rather
     /// than failing. [`status`](Self::status) is how the UI says so.
-    pub async fn start(data_dir: &Path) -> Result<TorService, TorError> {
+    ///
+    /// With `bridges`, Tor is entered through those and nothing else. `None` is
+    /// the public relays; an empty list is an error and not the same thing,
+    /// since whoever asked for bridges has a reason not to be seen without.
+    pub async fn start(
+        data_dir: &Path,
+        bridges: Option<&[String]>,
+    ) -> Result<TorService, TorError> {
         provider();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            // Enough for what one person says and sends, whatever the machine has.
+            .worker_threads(2)
+            .thread_name("tor")
+            .enable_all()
+            .build()
+            .map_err(|e| TorError::Start(e.to_string()))?;
+        let launched = runtime
+            .spawn(Self::launch(
+                data_dir.join("tor"),
+                bridges.map(<[String]>::to_vec),
+            ))
+            .await
+            .map_err(|e| TorError::Start(e.to_string()))
+            .and_then(|launched| launched);
+        match launched {
+            Ok(mut service) => {
+                service.runtime = Some(runtime);
+                Ok(service)
+            }
+            Err(e) => {
+                // Not dropped: a runtime may not be, from inside another.
+                runtime.shutdown_background();
+                Err(e)
+            }
+        }
+    }
 
-        let state = data_dir.join("tor/state");
-        let cache = data_dir.join("tor/cache");
+    /// The rest of [`start`](Self::start), on Tor's own runtime, where whatever
+    /// is spawned or opened stays.
+    async fn launch(tor: PathBuf, bridges: Option<Vec<String>>) -> Result<TorService, TorError> {
+        let bridges = bridges.as_deref();
+        let home = bridges::home(&tor, bridges);
+        // Before anything that can fail. Tried again below, for what is in use.
+        bridges::clear_others(&tor, &home);
+        let state = home.join("state");
+        let cache = home.join("cache");
         for path in [&state, &cache] {
             std::fs::create_dir_all(path).map_err(|e| TorError::Storage {
                 path: path.display().to_string(),
@@ -139,9 +223,11 @@ impl TorService {
             })?;
         }
 
-        let config = TorClientConfigBuilder::from_directories(&state, &cache)
-            .build()
-            .map_err(|e| TorError::Start(e.to_string()))?;
+        let mut config = TorClientConfigBuilder::from_directories(&state, &cache);
+        if let Some(lines) = bridges {
+            bridges::apply(&mut config, lines)?;
+        }
+        let config = config.build().map_err(|e| TorError::Start(e.to_string()))?;
 
         let runtime = PreferredRuntime::current().map_err(|e| TorError::Start(e.to_string()))?;
         let client = TorClient::with_runtime(runtime)
@@ -160,10 +246,12 @@ impl TorService {
             .map_err(TorError::Listen)?;
         let port = listener.local_addr().map_err(TorError::Listen)?.port();
 
+        let credentials = Credentials::random()?;
+
         let (tx, status) = watch::channel(TorStatus::starting());
 
         let mut events = client.bootstrap_events();
-        let reporter = tokio::spawn(async move {
+        tokio::spawn(async move {
             while let Some(event) = events.next().await {
                 let status = TorStatus {
                     ready: event.ready_for_traffic(),
@@ -179,24 +267,27 @@ impl TorService {
             }
         });
 
-        let serving = tokio::spawn(socks::serve(listener, client.clone()));
+        tokio::spawn(socks::serve(listener, client.clone(), credentials.clone()));
 
         // Bootstrapping is kicked off rather than waited for. `OnDemand` would
         // start it at the first connection anyway; doing it now means the wait
         // happens while the user is still looking at the settings screen that
         // turned it on, instead of the first time they try to join something.
         let bootstrapping = client.clone();
-        let bootstrap = tokio::spawn(async move {
+        tokio::spawn(async move {
             if let Err(e) = bootstrapping.bootstrap().await {
                 tracing::warn!("tor: bootstrap failed: {e}");
             }
         });
 
+        tokio::spawn(bridges::keep_clearing_others(tor, home));
+
         tracing::info!("tor: SOCKS5 on 127.0.0.1:{port}, bootstrapping");
         Ok(TorService {
+            runtime: None,
             port,
+            credentials,
             status,
-            tasks: vec![reporter, serving, bootstrap],
             _client: client,
         })
     }
@@ -204,6 +295,11 @@ impl TorService {
     /// The loopback port to point the proxy setting at.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The username and password that port asks for.
+    pub fn credentials(&self) -> &Credentials {
+        &self.credentials
     }
 
     /// The current status, without waiting.
@@ -216,7 +312,7 @@ impl TorService {
         self.status.clone()
     }
 
-    /// Stop, and do not return until the tasks are down.
+    /// Stop, and do not return until all of it is down.
     ///
     /// Existing connections through it are cut, which is the honest behaviour:
     /// turning Tor off while something is still routed through it must not
@@ -224,22 +320,35 @@ impl TorService {
     pub async fn stop(mut self) {
         // `take` rather than consuming the field: `TorService` has a `Drop`
         // impl, so it cannot be taken apart by moving out of it.
-        let tasks = std::mem::take(&mut self.tasks);
-        for task in &tasks {
-            task.abort();
-        }
-        for task in tasks {
-            let _ = task.await;
-        }
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        // Waiting for a runtime to end blocks, so it is done where that is
+        // allowed. Bounded, because a task busy on the disk is not worth a
+        // switch that does not come back.
+        let _ = tokio::task::spawn_blocking(move || {
+            runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+        })
+        .await;
     }
 }
 
 impl Drop for TorService {
     fn drop(&mut self) {
-        for task in &self.tasks {
-            task.abort();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
         }
     }
+}
+
+/// Delete what Tor wrote down about any bridges but `bridges`, `None` being none
+/// at all. Returns whether nothing is left of them.
+///
+/// For when the setting changes and Tor is off: a start does this too, and there
+/// may not be one for a long time, or ever.
+pub fn forget_other_bridges(data_dir: &Path, bridges: Option<&[String]>) -> bool {
+    let tor = data_dir.join("tor");
+    bridges::clear_others(&tor, &bridges::home(&tor, bridges))
 }
 
 /// Make sure exactly one rustls crypto provider is the process default.
@@ -284,7 +393,7 @@ mod tests {
         dir.push("ddirc-tor-test-start");
         let _ = std::fs::remove_dir_all(&dir);
 
-        let tor = match TorService::start(&dir).await {
+        let tor = match TorService::start(&dir, None).await {
             Ok(tor) => tor,
             // A machine that cannot even create the state directory is not
             // what this is testing.
@@ -304,6 +413,61 @@ mod tests {
         );
 
         tor.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bridge is this test, on loopback. It is enough for Tor to knock: what
+    /// would follow needs a real relay.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn with_a_bridge_tor_goes_in_by_the_bridge() {
+        let dir = std::env::temp_dir().join("ddirc-tor-test-bridge");
+        let _ = std::fs::remove_dir_all(&dir);
+        let bridge = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("a loopback port");
+        let line = format!(
+            "{} 0123456789ABCDEF0123456789ABCDEF01234567",
+            bridge.local_addr().expect("its address")
+        );
+
+        let tor = TorService::start(&dir, Some(&[line]))
+            .await
+            .expect("starts with a bridge");
+        let knock = tokio::time::timeout(std::time::Duration::from_secs(30), bridge.accept()).await;
+        assert!(knock.is_ok(), "Tor never came to the bridge it was given");
+        tor.stop().await;
+
+        // Going without them again takes away what Tor had written about them.
+        // That it can is also how this knows the one just stopped has ended:
+        // Windows does not delete a file somebody has open.
+        let kept = || {
+            std::fs::read_dir(dir.join("tor"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("bridged-"))
+        };
+        assert!(kept(), "nothing was kept for the bridge to begin with");
+        let tor = TorService::start(&dir, None).await.expect("starts without");
+        for _ in 0..100 {
+            if !kept() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(!kept(), "the bridge's folder is still there");
+
+        tor.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bridges_that_cannot_be_used_stop_tor_from_starting() {
+        let dir = std::env::temp_dir().join("ddirc-tor-test-no-bridge");
+        for bad in [vec![], vec!["snowflake 192.0.2.3:80 abc".to_owned()]] {
+            let started = TorService::start(&dir, Some(&bad)).await;
+            assert!(matches!(started, Err(TorError::Bridges(_))));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

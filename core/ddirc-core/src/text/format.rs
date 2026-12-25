@@ -61,6 +61,18 @@ pub fn is_forbidden(c: char) -> bool {
     )
 }
 
+/// True for characters that take no room and draw nothing, so that two names which
+/// differ only by one look the same. The same list as `lib/src/text/visible.dart`.
+///
+/// Not refused in ordinary text, where they do no harm. Joiners and direction
+/// marks are not here: right-to-left scripts and emoji need them.
+pub fn is_invisible(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAD | 0x200B | 0x2060..=0x2064 | 0xFEFF | 0xE0000..=0xE007F
+    )
+}
+
 /// Parse `input` into styled spans, discarding formatting codes and stripping
 /// any control character that survives.
 ///
@@ -146,19 +158,16 @@ fn take_color(chars: &mut Peekable<Chars<'_>>) -> (Option<u8>, Option<u8>) {
 
 /// Consume one or two ASCII digits, returning the value they encode.
 fn take_digits(chars: &mut Peekable<Chars<'_>>) -> Option<u8> {
-    let mut value: u16 = 0;
-    let mut seen = 0;
-    while seen < 2 {
-        match chars.peek() {
-            Some(c) if c.is_ascii_digit() => {
-                value = value * 10 + (*c as u16 - u16::from(b'0'));
-                chars.next();
-                seen += 1;
-            }
-            _ => break,
-        }
+    let mut value = None;
+    for _ in 0..2 {
+        let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) else {
+            break;
+        };
+        chars.next();
+        // Two digits are at most 99.
+        value = Some(value.unwrap_or(0) * 10 + u8::try_from(digit).unwrap_or(0));
     }
-    (seen > 0).then(|| value.min(u16::from(u8::MAX)) as u8)
+    value
 }
 
 /// Consume an optional `RRGGBB[,RRGGBB]` payload following `\x04`.

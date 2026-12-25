@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The one folder ReceivedFiles.kt can hand a file out of. Keep it to exactly
+     this: beside it under files/ are the message history, the logs, Tor's state
+     and the local server's key. -->
+<paths>
+    <files-path name="received" path="received/"/>
+</paths>

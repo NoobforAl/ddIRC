@@ -8,24 +8,50 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `service`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `from`, `from`
 
-/// Start the bundled Tor and return the loopback port it answers SOCKS5 on.
+/// Start the bundled Tor and return where it answers SOCKS5.
 ///
 /// Returns as soon as there is a port, which is well before Tor can carry
 /// anything: bootstrapping needs a directory consensus off the network, and
 /// how long that takes depends on the network. Follow [`tor_status_stream`]
 /// for the rest.
 ///
-/// Starting when it is already running returns the port it is already on
+/// Starting when it is already running returns where it already is
 /// rather than an error, so a settings screen rebuilt at the wrong moment
 /// cannot end up with two.
 ///
 /// `data_dir` is where Tor keeps its state and its directory cache. It must be
 /// the app's own private storage: the cache is not secret, but the guard list
 /// is a record of how this machine reaches the network.
-Future<int> torStart({required String dataDir}) =>
-    RustLib.instance.api.crateApiTorTorStart(dataDir: dataDir);
+///
+/// `bridges` is null for the public relays. A list is used and nothing else is;
+/// one that cannot be used, an empty one included, is an error and Tor does not
+/// start.
+Future<TorEndpoint> torStart({
+  required String dataDir,
+  List<String>? bridges,
+}) => RustLib.instance.api.crateApiTorTorStart(
+  dataDir: dataDir,
+  bridges: bridges,
+);
+
+/// Take pasted text apart into bridges, or say which line is wrong and why.
+///
+/// The message names the line by number and does not repeat it.
+List<String> torParseBridges({required String text}) =>
+    RustLib.instance.api.crateApiTorTorParseBridges(text: text);
+
+/// Delete what Tor wrote down about any bridges but these, null being none at
+/// all. Returns whether nothing is left of them; what is gets another try at the
+/// next start.
+Future<bool> torForgetOtherBridges({
+  required String dataDir,
+  List<String>? bridges,
+}) => RustLib.instance.api.crateApiTorTorForgetOtherBridges(
+  dataDir: dataDir,
+  bridges: bridges,
+);
 
 /// Stop it. Idempotent, so a switch turned off twice is not an error.
 ///
@@ -48,6 +74,35 @@ Future<int?> torPort() => RustLib.instance.api.crateApiTorTorPort();
 /// The stream ends when Tor stops.
 Stream<TorStatus> torStatusStream() =>
     RustLib.instance.api.crateApiTorTorStatusStream();
+
+/// Where the bundled Tor answers SOCKS5, and what it asks for.
+///
+/// The username and password are made up at each start and are not for keeping:
+/// they stop other programs on this device from using the port, and stop
+/// meaning anything when Tor stops.
+class TorEndpoint {
+  final int port;
+  final String username;
+  final String password;
+
+  const TorEndpoint({
+    required this.port,
+    required this.username,
+    required this.password,
+  });
+
+  @override
+  int get hashCode => port.hashCode ^ username.hashCode ^ password.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TorEndpoint &&
+          runtimeType == other.runtimeType &&
+          port == other.port &&
+          username == other.username &&
+          password == other.password;
+}
 
 /// How far along Tor is, for the settings screen.
 class TorStatus {

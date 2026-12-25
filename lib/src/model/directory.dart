@@ -261,7 +261,16 @@ List<String> parseChannels(String text) => text
     .where((c) => c.isNotEmpty)
     .toList(growable: false);
 
-/// Add [name] to [channels], or take it out if it is already there.
+/// A channel as it is typed, `#name` or `#name password`, in its two halves.
+///
+/// No channel has a space in its name, so whatever follows one is the password.
+(String, String?) splitChannel(String entry) {
+  final words = entry.trim().split(RegExp(r'\s+'));
+  return (words.first, words.length > 1 ? words[1] : null);
+}
+
+/// Add [name] to [channels], or take it out if it is already there, with or
+/// without a password after it.
 ///
 /// Case-insensitive, because IRC is: someone who typed `#Debian` and then
 /// tapped the `#debian` suggestion means one channel, not two, and joining
@@ -269,7 +278,9 @@ List<String> parseChannels(String text) => text
 /// its order and its spelling — this only ever touches the one entry.
 List<String> toggleChannel(List<String> channels, String name) {
   final next = [...channels];
-  final index = next.indexWhere((c) => c.toLowerCase() == name.toLowerCase());
+  final index = next.indexWhere(
+    (c) => splitChannel(c).$1.toLowerCase() == name.toLowerCase(),
+  );
   if (index == -1) {
     next.add(name);
   } else {

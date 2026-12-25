@@ -730,6 +730,304 @@ as String,
 }
 
 /// @nodoc
+mixin _$ConnectionRoute {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ConnectionRoute()';
+}
+
+
+}
+
+/// @nodoc
+class $ConnectionRouteCopyWith<$Res>  {
+$ConnectionRouteCopyWith(ConnectionRoute _, $Res Function(ConnectionRoute) __);
+}
+
+
+/// Adds pattern-matching-related methods to [ConnectionRoute].
+extension ConnectionRoutePatterns on ConnectionRoute {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ConnectionRoute_Open value)?  open,TResult Function( ConnectionRoute_Hold value)?  hold,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that);case ConnectionRoute_Hold() when hold != null:
+return hold(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ConnectionRoute_Open value)  open,required TResult Function( ConnectionRoute_Hold value)  hold,}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open():
+return open(_that);case ConnectionRoute_Hold():
+return hold(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ConnectionRoute_Open value)?  open,TResult? Function( ConnectionRoute_Hold value)?  hold,}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that);case ConnectionRoute_Hold() when hold != null:
+return hold(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)?  open,TResult Function( String reason)?  hold,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold() when hold != null:
+return hold(_that.reason);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)  open,required TResult Function( String reason)  hold,}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open():
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold():
+return hold(_that.reason);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)?  open,TResult? Function( String reason)?  hold,}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold() when hold != null:
+return hold(_that.reason);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class ConnectionRoute_Open extends ConnectionRoute {
+  const ConnectionRoute_Open({this.proxy, this.fileProxy}): super._();
+  
+
+ final  ProxyConfig? proxy;
+ final  ProxyConfig? fileProxy;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ConnectionRoute_OpenCopyWith<ConnectionRoute_Open> get copyWith => _$ConnectionRoute_OpenCopyWithImpl<ConnectionRoute_Open>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute_Open&&(identical(other.proxy, proxy) || other.proxy == proxy)&&(identical(other.fileProxy, fileProxy) || other.fileProxy == fileProxy));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,proxy,fileProxy);
+}
+
+@override
+String toString() {
+    return 'ConnectionRoute.open(proxy: $proxy, fileProxy: $fileProxy)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ConnectionRoute_OpenCopyWith<$Res> implements $ConnectionRouteCopyWith<$Res> {
+  factory $ConnectionRoute_OpenCopyWith(ConnectionRoute_Open value, $Res Function(ConnectionRoute_Open) _then) = _$ConnectionRoute_OpenCopyWithImpl;
+@useResult
+$Res call({
+ ProxyConfig? proxy, ProxyConfig? fileProxy
+});
+
+
+
+
+}
+/// @nodoc
+class _$ConnectionRoute_OpenCopyWithImpl<$Res>
+    implements $ConnectionRoute_OpenCopyWith<$Res> {
+  _$ConnectionRoute_OpenCopyWithImpl(this._self, this._then);
+
+  final ConnectionRoute_Open _self;
+  final $Res Function(ConnectionRoute_Open) _then;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? proxy = freezed,Object? fileProxy = freezed,}) {
+  return _then(ConnectionRoute_Open(
+proxy: freezed == proxy ? _self.proxy : proxy // ignore: cast_nullable_to_non_nullable
+as ProxyConfig?,fileProxy: freezed == fileProxy ? _self.fileProxy : fileProxy // ignore: cast_nullable_to_non_nullable
+as ProxyConfig?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ConnectionRoute_Hold extends ConnectionRoute {
+  const ConnectionRoute_Hold({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ConnectionRoute_HoldCopyWith<ConnectionRoute_Hold> get copyWith => _$ConnectionRoute_HoldCopyWithImpl<ConnectionRoute_Hold>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute_Hold&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'ConnectionRoute.hold(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ConnectionRoute_HoldCopyWith<$Res> implements $ConnectionRouteCopyWith<$Res> {
+  factory $ConnectionRoute_HoldCopyWith(ConnectionRoute_Hold value, $Res Function(ConnectionRoute_Hold) _then) = _$ConnectionRoute_HoldCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$ConnectionRoute_HoldCopyWithImpl<$Res>
+    implements $ConnectionRoute_HoldCopyWith<$Res> {
+  _$ConnectionRoute_HoldCopyWithImpl(this._self, this._then);
+
+  final ConnectionRoute_Hold _self;
+  final $Res Function(ConnectionRoute_Hold) _then;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(ConnectionRoute_Hold(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ConnectionStatus {
 
 
@@ -1149,7 +1447,7 @@ extension IrcEventPatterns on IrcEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( IrcEvent_Status value)?  status,TResult Function( IrcEvent_Registered value)?  registered,TResult Function( IrcEvent_NetworkNamed value)?  networkNamed,TResult Function( IrcEvent_Message value)?  message,TResult Function( IrcEvent_Joined value)?  joined,TResult Function( IrcEvent_Parted value)?  parted,TResult Function( IrcEvent_Quit value)?  quit,TResult Function( IrcEvent_NickChanged value)?  nickChanged,TResult Function( IrcEvent_TopicChanged value)?  topicChanged,TResult Function( IrcEvent_MemberList value)?  memberList,TResult Function( IrcEvent_MemberChanged value)?  memberChanged,TResult Function( IrcEvent_ModeChanged value)?  modeChanged,TResult Function( IrcEvent_MessagesDropped value)?  messagesDropped,TResult Function( IrcEvent_FileOffered value)?  fileOffered,TResult Function( IrcEvent_FileTransferStarted value)?  fileTransferStarted,TResult Function( IrcEvent_FileTransferProgress value)?  fileTransferProgress,TResult Function( IrcEvent_FileTransferEnded value)?  fileTransferEnded,TResult Function( IrcEvent_ChannelList value)?  channelList,TResult Function( IrcEvent_Whois value)?  whois,TResult Function( IrcEvent_Contact value)?  contact,TResult Function( IrcEvent_ContactRemoved value)?  contactRemoved,TResult Function( IrcEvent_SubscriptionRequest value)?  subscriptionRequest,TResult Function( IrcEvent_MessageEdited value)?  messageEdited,TResult Function( IrcEvent_MessageRetracted value)?  messageRetracted,TResult Function( IrcEvent_UploadAvailable value)?  uploadAvailable,TResult Function( IrcEvent_Error value)?  error,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( IrcEvent_Status value)?  status,TResult Function( IrcEvent_Registered value)?  registered,TResult Function( IrcEvent_NetworkNamed value)?  networkNamed,TResult Function( IrcEvent_Message value)?  message,TResult Function( IrcEvent_Joined value)?  joined,TResult Function( IrcEvent_Parted value)?  parted,TResult Function( IrcEvent_Invited value)?  invited,TResult Function( IrcEvent_Quit value)?  quit,TResult Function( IrcEvent_NickChanged value)?  nickChanged,TResult Function( IrcEvent_TopicChanged value)?  topicChanged,TResult Function( IrcEvent_MemberList value)?  memberList,TResult Function( IrcEvent_MemberChanged value)?  memberChanged,TResult Function( IrcEvent_ModeChanged value)?  modeChanged,TResult Function( IrcEvent_MessagesDropped value)?  messagesDropped,TResult Function( IrcEvent_FileOffered value)?  fileOffered,TResult Function( IrcEvent_FileTransferStarted value)?  fileTransferStarted,TResult Function( IrcEvent_FileTransferProgress value)?  fileTransferProgress,TResult Function( IrcEvent_FileTransferEnded value)?  fileTransferEnded,TResult Function( IrcEvent_ChannelList value)?  channelList,TResult Function( IrcEvent_Whois value)?  whois,TResult Function( IrcEvent_Contact value)?  contact,TResult Function( IrcEvent_ContactRemoved value)?  contactRemoved,TResult Function( IrcEvent_SubscriptionRequest value)?  subscriptionRequest,TResult Function( IrcEvent_MessageEdited value)?  messageEdited,TResult Function( IrcEvent_MessageRetracted value)?  messageRetracted,TResult Function( IrcEvent_UploadAvailable value)?  uploadAvailable,TResult Function( IrcEvent_Error value)?  error,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case IrcEvent_Status() when status != null:
@@ -1158,7 +1456,8 @@ return registered(_that);case IrcEvent_NetworkNamed() when networkNamed != null:
 return networkNamed(_that);case IrcEvent_Message() when message != null:
 return message(_that);case IrcEvent_Joined() when joined != null:
 return joined(_that);case IrcEvent_Parted() when parted != null:
-return parted(_that);case IrcEvent_Quit() when quit != null:
+return parted(_that);case IrcEvent_Invited() when invited != null:
+return invited(_that);case IrcEvent_Quit() when quit != null:
 return quit(_that);case IrcEvent_NickChanged() when nickChanged != null:
 return nickChanged(_that);case IrcEvent_TopicChanged() when topicChanged != null:
 return topicChanged(_that);case IrcEvent_MemberList() when memberList != null:
@@ -1196,7 +1495,7 @@ return error(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( IrcEvent_Status value)  status,required TResult Function( IrcEvent_Registered value)  registered,required TResult Function( IrcEvent_NetworkNamed value)  networkNamed,required TResult Function( IrcEvent_Message value)  message,required TResult Function( IrcEvent_Joined value)  joined,required TResult Function( IrcEvent_Parted value)  parted,required TResult Function( IrcEvent_Quit value)  quit,required TResult Function( IrcEvent_NickChanged value)  nickChanged,required TResult Function( IrcEvent_TopicChanged value)  topicChanged,required TResult Function( IrcEvent_MemberList value)  memberList,required TResult Function( IrcEvent_MemberChanged value)  memberChanged,required TResult Function( IrcEvent_ModeChanged value)  modeChanged,required TResult Function( IrcEvent_MessagesDropped value)  messagesDropped,required TResult Function( IrcEvent_FileOffered value)  fileOffered,required TResult Function( IrcEvent_FileTransferStarted value)  fileTransferStarted,required TResult Function( IrcEvent_FileTransferProgress value)  fileTransferProgress,required TResult Function( IrcEvent_FileTransferEnded value)  fileTransferEnded,required TResult Function( IrcEvent_ChannelList value)  channelList,required TResult Function( IrcEvent_Whois value)  whois,required TResult Function( IrcEvent_Contact value)  contact,required TResult Function( IrcEvent_ContactRemoved value)  contactRemoved,required TResult Function( IrcEvent_SubscriptionRequest value)  subscriptionRequest,required TResult Function( IrcEvent_MessageEdited value)  messageEdited,required TResult Function( IrcEvent_MessageRetracted value)  messageRetracted,required TResult Function( IrcEvent_UploadAvailable value)  uploadAvailable,required TResult Function( IrcEvent_Error value)  error,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( IrcEvent_Status value)  status,required TResult Function( IrcEvent_Registered value)  registered,required TResult Function( IrcEvent_NetworkNamed value)  networkNamed,required TResult Function( IrcEvent_Message value)  message,required TResult Function( IrcEvent_Joined value)  joined,required TResult Function( IrcEvent_Parted value)  parted,required TResult Function( IrcEvent_Invited value)  invited,required TResult Function( IrcEvent_Quit value)  quit,required TResult Function( IrcEvent_NickChanged value)  nickChanged,required TResult Function( IrcEvent_TopicChanged value)  topicChanged,required TResult Function( IrcEvent_MemberList value)  memberList,required TResult Function( IrcEvent_MemberChanged value)  memberChanged,required TResult Function( IrcEvent_ModeChanged value)  modeChanged,required TResult Function( IrcEvent_MessagesDropped value)  messagesDropped,required TResult Function( IrcEvent_FileOffered value)  fileOffered,required TResult Function( IrcEvent_FileTransferStarted value)  fileTransferStarted,required TResult Function( IrcEvent_FileTransferProgress value)  fileTransferProgress,required TResult Function( IrcEvent_FileTransferEnded value)  fileTransferEnded,required TResult Function( IrcEvent_ChannelList value)  channelList,required TResult Function( IrcEvent_Whois value)  whois,required TResult Function( IrcEvent_Contact value)  contact,required TResult Function( IrcEvent_ContactRemoved value)  contactRemoved,required TResult Function( IrcEvent_SubscriptionRequest value)  subscriptionRequest,required TResult Function( IrcEvent_MessageEdited value)  messageEdited,required TResult Function( IrcEvent_MessageRetracted value)  messageRetracted,required TResult Function( IrcEvent_UploadAvailable value)  uploadAvailable,required TResult Function( IrcEvent_Error value)  error,}){
 final _that = this;
 switch (_that) {
 case IrcEvent_Status():
@@ -1205,7 +1504,8 @@ return registered(_that);case IrcEvent_NetworkNamed():
 return networkNamed(_that);case IrcEvent_Message():
 return message(_that);case IrcEvent_Joined():
 return joined(_that);case IrcEvent_Parted():
-return parted(_that);case IrcEvent_Quit():
+return parted(_that);case IrcEvent_Invited():
+return invited(_that);case IrcEvent_Quit():
 return quit(_that);case IrcEvent_NickChanged():
 return nickChanged(_that);case IrcEvent_TopicChanged():
 return topicChanged(_that);case IrcEvent_MemberList():
@@ -1239,7 +1539,7 @@ return error(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( IrcEvent_Status value)?  status,TResult? Function( IrcEvent_Registered value)?  registered,TResult? Function( IrcEvent_NetworkNamed value)?  networkNamed,TResult? Function( IrcEvent_Message value)?  message,TResult? Function( IrcEvent_Joined value)?  joined,TResult? Function( IrcEvent_Parted value)?  parted,TResult? Function( IrcEvent_Quit value)?  quit,TResult? Function( IrcEvent_NickChanged value)?  nickChanged,TResult? Function( IrcEvent_TopicChanged value)?  topicChanged,TResult? Function( IrcEvent_MemberList value)?  memberList,TResult? Function( IrcEvent_MemberChanged value)?  memberChanged,TResult? Function( IrcEvent_ModeChanged value)?  modeChanged,TResult? Function( IrcEvent_MessagesDropped value)?  messagesDropped,TResult? Function( IrcEvent_FileOffered value)?  fileOffered,TResult? Function( IrcEvent_FileTransferStarted value)?  fileTransferStarted,TResult? Function( IrcEvent_FileTransferProgress value)?  fileTransferProgress,TResult? Function( IrcEvent_FileTransferEnded value)?  fileTransferEnded,TResult? Function( IrcEvent_ChannelList value)?  channelList,TResult? Function( IrcEvent_Whois value)?  whois,TResult? Function( IrcEvent_Contact value)?  contact,TResult? Function( IrcEvent_ContactRemoved value)?  contactRemoved,TResult? Function( IrcEvent_SubscriptionRequest value)?  subscriptionRequest,TResult? Function( IrcEvent_MessageEdited value)?  messageEdited,TResult? Function( IrcEvent_MessageRetracted value)?  messageRetracted,TResult? Function( IrcEvent_UploadAvailable value)?  uploadAvailable,TResult? Function( IrcEvent_Error value)?  error,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( IrcEvent_Status value)?  status,TResult? Function( IrcEvent_Registered value)?  registered,TResult? Function( IrcEvent_NetworkNamed value)?  networkNamed,TResult? Function( IrcEvent_Message value)?  message,TResult? Function( IrcEvent_Joined value)?  joined,TResult? Function( IrcEvent_Parted value)?  parted,TResult? Function( IrcEvent_Invited value)?  invited,TResult? Function( IrcEvent_Quit value)?  quit,TResult? Function( IrcEvent_NickChanged value)?  nickChanged,TResult? Function( IrcEvent_TopicChanged value)?  topicChanged,TResult? Function( IrcEvent_MemberList value)?  memberList,TResult? Function( IrcEvent_MemberChanged value)?  memberChanged,TResult? Function( IrcEvent_ModeChanged value)?  modeChanged,TResult? Function( IrcEvent_MessagesDropped value)?  messagesDropped,TResult? Function( IrcEvent_FileOffered value)?  fileOffered,TResult? Function( IrcEvent_FileTransferStarted value)?  fileTransferStarted,TResult? Function( IrcEvent_FileTransferProgress value)?  fileTransferProgress,TResult? Function( IrcEvent_FileTransferEnded value)?  fileTransferEnded,TResult? Function( IrcEvent_ChannelList value)?  channelList,TResult? Function( IrcEvent_Whois value)?  whois,TResult? Function( IrcEvent_Contact value)?  contact,TResult? Function( IrcEvent_ContactRemoved value)?  contactRemoved,TResult? Function( IrcEvent_SubscriptionRequest value)?  subscriptionRequest,TResult? Function( IrcEvent_MessageEdited value)?  messageEdited,TResult? Function( IrcEvent_MessageRetracted value)?  messageRetracted,TResult? Function( IrcEvent_UploadAvailable value)?  uploadAvailable,TResult? Function( IrcEvent_Error value)?  error,}){
 final _that = this;
 switch (_that) {
 case IrcEvent_Status() when status != null:
@@ -1248,7 +1548,8 @@ return registered(_that);case IrcEvent_NetworkNamed() when networkNamed != null:
 return networkNamed(_that);case IrcEvent_Message() when message != null:
 return message(_that);case IrcEvent_Joined() when joined != null:
 return joined(_that);case IrcEvent_Parted() when parted != null:
-return parted(_that);case IrcEvent_Quit() when quit != null:
+return parted(_that);case IrcEvent_Invited() when invited != null:
+return invited(_that);case IrcEvent_Quit() when quit != null:
 return quit(_that);case IrcEvent_NickChanged() when nickChanged != null:
 return nickChanged(_that);case IrcEvent_TopicChanged() when topicChanged != null:
 return topicChanged(_that);case IrcEvent_MemberList() when memberList != null:
@@ -1285,7 +1586,7 @@ return error(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ConnectionStatus status,  String? detail)?  status,TResult Function( String nick,  String? network,  AuthOutcome auth)?  registered,TResult Function( String network)?  networkNamed,TResult Function( ChatMessage message)?  message,TResult Function( String channel,  String nick,  bool isSelf)?  joined,TResult Function( String channel,  String nick,  bool isSelf,  String? reason)?  parted,TResult Function( String channel,  String nick,  String? reason)?  quit,TResult Function( String channel,  String old,  String new_,  bool isSelf)?  nickChanged,TResult Function( String channel,  String topic,  String? setBy)?  topicChanged,TResult Function( String channel,  List<MemberView> members)?  memberList,TResult Function( String channel,  String previous,  MemberView? member)?  memberChanged,TResult Function( String channel,  String? by,  List<String> affected)?  modeChanged,TResult Function( String? channel,  BigInt count)?  messagesDropped,TResult Function( BigInt id,  String channel,  String from,  DccOffer offer)?  fileOffered,TResult Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)?  fileTransferStarted,TResult Function( BigInt id,  BigInt transferred)?  fileTransferProgress,TResult Function( BigInt id,  String channel,  String filename,  String? path,  String? error)?  fileTransferEnded,TResult Function( List<ChannelListing> channels,  bool done,  bool truncated)?  channelList,TResult Function( WhoisInfo field0)?  whois,TResult Function( ContactView field0)?  contact,TResult Function( String jid)?  contactRemoved,TResult Function( String jid)?  subscriptionRequest,TResult Function( Target target,  String msgid,  String sender,  ChatMessage message)?  messageEdited,TResult Function( Target target,  String msgid,  String sender)?  messageRetracted,TResult Function( BigInt? maxBytes)?  uploadAvailable,TResult Function( String message,  bool fatal)?  error,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ConnectionStatus status,  String? detail)?  status,TResult Function( String nick,  String? network,  AuthOutcome auth)?  registered,TResult Function( String network)?  networkNamed,TResult Function( ChatMessage message)?  message,TResult Function( String channel,  String nick,  bool isSelf)?  joined,TResult Function( String channel,  String nick,  bool isSelf,  String? reason)?  parted,TResult Function( String channel,  String by)?  invited,TResult Function( String channel,  String nick,  String? reason)?  quit,TResult Function( String channel,  String old,  String new_,  bool isSelf)?  nickChanged,TResult Function( String channel,  String topic,  String? setBy)?  topicChanged,TResult Function( String channel,  List<MemberView> members)?  memberList,TResult Function( String channel,  String previous,  MemberView? member)?  memberChanged,TResult Function( String channel,  String? by,  List<String> affected)?  modeChanged,TResult Function( String? channel,  BigInt count)?  messagesDropped,TResult Function( BigInt id,  String channel,  String from,  DccOffer offer)?  fileOffered,TResult Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)?  fileTransferStarted,TResult Function( BigInt id,  BigInt transferred)?  fileTransferProgress,TResult Function( BigInt id,  String channel,  String filename,  String? path,  String? error)?  fileTransferEnded,TResult Function( List<ChannelListing> channels,  bool done,  bool truncated)?  channelList,TResult Function( WhoisInfo field0)?  whois,TResult Function( ContactView field0)?  contact,TResult Function( String jid)?  contactRemoved,TResult Function( String jid)?  subscriptionRequest,TResult Function( Target target,  String msgid,  String sender,  ChatMessage message)?  messageEdited,TResult Function( Target target,  String msgid,  String sender)?  messageRetracted,TResult Function( BigInt? maxBytes)?  uploadAvailable,TResult Function( String message,  bool fatal)?  error,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case IrcEvent_Status() when status != null:
 return status(_that.status,_that.detail);case IrcEvent_Registered() when registered != null:
@@ -1293,7 +1594,8 @@ return registered(_that.nick,_that.network,_that.auth);case IrcEvent_NetworkName
 return networkNamed(_that.network);case IrcEvent_Message() when message != null:
 return message(_that.message);case IrcEvent_Joined() when joined != null:
 return joined(_that.channel,_that.nick,_that.isSelf);case IrcEvent_Parted() when parted != null:
-return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Quit() when quit != null:
+return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Invited() when invited != null:
+return invited(_that.channel,_that.by);case IrcEvent_Quit() when quit != null:
 return quit(_that.channel,_that.nick,_that.reason);case IrcEvent_NickChanged() when nickChanged != null:
 return nickChanged(_that.channel,_that.old,_that.new_,_that.isSelf);case IrcEvent_TopicChanged() when topicChanged != null:
 return topicChanged(_that.channel,_that.topic,_that.setBy);case IrcEvent_MemberList() when memberList != null:
@@ -1331,7 +1633,7 @@ return error(_that.message,_that.fatal);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ConnectionStatus status,  String? detail)  status,required TResult Function( String nick,  String? network,  AuthOutcome auth)  registered,required TResult Function( String network)  networkNamed,required TResult Function( ChatMessage message)  message,required TResult Function( String channel,  String nick,  bool isSelf)  joined,required TResult Function( String channel,  String nick,  bool isSelf,  String? reason)  parted,required TResult Function( String channel,  String nick,  String? reason)  quit,required TResult Function( String channel,  String old,  String new_,  bool isSelf)  nickChanged,required TResult Function( String channel,  String topic,  String? setBy)  topicChanged,required TResult Function( String channel,  List<MemberView> members)  memberList,required TResult Function( String channel,  String previous,  MemberView? member)  memberChanged,required TResult Function( String channel,  String? by,  List<String> affected)  modeChanged,required TResult Function( String? channel,  BigInt count)  messagesDropped,required TResult Function( BigInt id,  String channel,  String from,  DccOffer offer)  fileOffered,required TResult Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)  fileTransferStarted,required TResult Function( BigInt id,  BigInt transferred)  fileTransferProgress,required TResult Function( BigInt id,  String channel,  String filename,  String? path,  String? error)  fileTransferEnded,required TResult Function( List<ChannelListing> channels,  bool done,  bool truncated)  channelList,required TResult Function( WhoisInfo field0)  whois,required TResult Function( ContactView field0)  contact,required TResult Function( String jid)  contactRemoved,required TResult Function( String jid)  subscriptionRequest,required TResult Function( Target target,  String msgid,  String sender,  ChatMessage message)  messageEdited,required TResult Function( Target target,  String msgid,  String sender)  messageRetracted,required TResult Function( BigInt? maxBytes)  uploadAvailable,required TResult Function( String message,  bool fatal)  error,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ConnectionStatus status,  String? detail)  status,required TResult Function( String nick,  String? network,  AuthOutcome auth)  registered,required TResult Function( String network)  networkNamed,required TResult Function( ChatMessage message)  message,required TResult Function( String channel,  String nick,  bool isSelf)  joined,required TResult Function( String channel,  String nick,  bool isSelf,  String? reason)  parted,required TResult Function( String channel,  String by)  invited,required TResult Function( String channel,  String nick,  String? reason)  quit,required TResult Function( String channel,  String old,  String new_,  bool isSelf)  nickChanged,required TResult Function( String channel,  String topic,  String? setBy)  topicChanged,required TResult Function( String channel,  List<MemberView> members)  memberList,required TResult Function( String channel,  String previous,  MemberView? member)  memberChanged,required TResult Function( String channel,  String? by,  List<String> affected)  modeChanged,required TResult Function( String? channel,  BigInt count)  messagesDropped,required TResult Function( BigInt id,  String channel,  String from,  DccOffer offer)  fileOffered,required TResult Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)  fileTransferStarted,required TResult Function( BigInt id,  BigInt transferred)  fileTransferProgress,required TResult Function( BigInt id,  String channel,  String filename,  String? path,  String? error)  fileTransferEnded,required TResult Function( List<ChannelListing> channels,  bool done,  bool truncated)  channelList,required TResult Function( WhoisInfo field0)  whois,required TResult Function( ContactView field0)  contact,required TResult Function( String jid)  contactRemoved,required TResult Function( String jid)  subscriptionRequest,required TResult Function( Target target,  String msgid,  String sender,  ChatMessage message)  messageEdited,required TResult Function( Target target,  String msgid,  String sender)  messageRetracted,required TResult Function( BigInt? maxBytes)  uploadAvailable,required TResult Function( String message,  bool fatal)  error,}) {final _that = this;
 switch (_that) {
 case IrcEvent_Status():
 return status(_that.status,_that.detail);case IrcEvent_Registered():
@@ -1339,7 +1641,8 @@ return registered(_that.nick,_that.network,_that.auth);case IrcEvent_NetworkName
 return networkNamed(_that.network);case IrcEvent_Message():
 return message(_that.message);case IrcEvent_Joined():
 return joined(_that.channel,_that.nick,_that.isSelf);case IrcEvent_Parted():
-return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Quit():
+return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Invited():
+return invited(_that.channel,_that.by);case IrcEvent_Quit():
 return quit(_that.channel,_that.nick,_that.reason);case IrcEvent_NickChanged():
 return nickChanged(_that.channel,_that.old,_that.new_,_that.isSelf);case IrcEvent_TopicChanged():
 return topicChanged(_that.channel,_that.topic,_that.setBy);case IrcEvent_MemberList():
@@ -1373,7 +1676,7 @@ return error(_that.message,_that.fatal);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ConnectionStatus status,  String? detail)?  status,TResult? Function( String nick,  String? network,  AuthOutcome auth)?  registered,TResult? Function( String network)?  networkNamed,TResult? Function( ChatMessage message)?  message,TResult? Function( String channel,  String nick,  bool isSelf)?  joined,TResult? Function( String channel,  String nick,  bool isSelf,  String? reason)?  parted,TResult? Function( String channel,  String nick,  String? reason)?  quit,TResult? Function( String channel,  String old,  String new_,  bool isSelf)?  nickChanged,TResult? Function( String channel,  String topic,  String? setBy)?  topicChanged,TResult? Function( String channel,  List<MemberView> members)?  memberList,TResult? Function( String channel,  String previous,  MemberView? member)?  memberChanged,TResult? Function( String channel,  String? by,  List<String> affected)?  modeChanged,TResult? Function( String? channel,  BigInt count)?  messagesDropped,TResult? Function( BigInt id,  String channel,  String from,  DccOffer offer)?  fileOffered,TResult? Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)?  fileTransferStarted,TResult? Function( BigInt id,  BigInt transferred)?  fileTransferProgress,TResult? Function( BigInt id,  String channel,  String filename,  String? path,  String? error)?  fileTransferEnded,TResult? Function( List<ChannelListing> channels,  bool done,  bool truncated)?  channelList,TResult? Function( WhoisInfo field0)?  whois,TResult? Function( ContactView field0)?  contact,TResult? Function( String jid)?  contactRemoved,TResult? Function( String jid)?  subscriptionRequest,TResult? Function( Target target,  String msgid,  String sender,  ChatMessage message)?  messageEdited,TResult? Function( Target target,  String msgid,  String sender)?  messageRetracted,TResult? Function( BigInt? maxBytes)?  uploadAvailable,TResult? Function( String message,  bool fatal)?  error,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ConnectionStatus status,  String? detail)?  status,TResult? Function( String nick,  String? network,  AuthOutcome auth)?  registered,TResult? Function( String network)?  networkNamed,TResult? Function( ChatMessage message)?  message,TResult? Function( String channel,  String nick,  bool isSelf)?  joined,TResult? Function( String channel,  String nick,  bool isSelf,  String? reason)?  parted,TResult? Function( String channel,  String by)?  invited,TResult? Function( String channel,  String nick,  String? reason)?  quit,TResult? Function( String channel,  String old,  String new_,  bool isSelf)?  nickChanged,TResult? Function( String channel,  String topic,  String? setBy)?  topicChanged,TResult? Function( String channel,  List<MemberView> members)?  memberList,TResult? Function( String channel,  String previous,  MemberView? member)?  memberChanged,TResult? Function( String channel,  String? by,  List<String> affected)?  modeChanged,TResult? Function( String? channel,  BigInt count)?  messagesDropped,TResult? Function( BigInt id,  String channel,  String from,  DccOffer offer)?  fileOffered,TResult? Function( BigInt id,  String channel,  String filename,  bool incoming,  BigInt? total)?  fileTransferStarted,TResult? Function( BigInt id,  BigInt transferred)?  fileTransferProgress,TResult? Function( BigInt id,  String channel,  String filename,  String? path,  String? error)?  fileTransferEnded,TResult? Function( List<ChannelListing> channels,  bool done,  bool truncated)?  channelList,TResult? Function( WhoisInfo field0)?  whois,TResult? Function( ContactView field0)?  contact,TResult? Function( String jid)?  contactRemoved,TResult? Function( String jid)?  subscriptionRequest,TResult? Function( Target target,  String msgid,  String sender,  ChatMessage message)?  messageEdited,TResult? Function( Target target,  String msgid,  String sender)?  messageRetracted,TResult? Function( BigInt? maxBytes)?  uploadAvailable,TResult? Function( String message,  bool fatal)?  error,}) {final _that = this;
 switch (_that) {
 case IrcEvent_Status() when status != null:
 return status(_that.status,_that.detail);case IrcEvent_Registered() when registered != null:
@@ -1381,7 +1684,8 @@ return registered(_that.nick,_that.network,_that.auth);case IrcEvent_NetworkName
 return networkNamed(_that.network);case IrcEvent_Message() when message != null:
 return message(_that.message);case IrcEvent_Joined() when joined != null:
 return joined(_that.channel,_that.nick,_that.isSelf);case IrcEvent_Parted() when parted != null:
-return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Quit() when quit != null:
+return parted(_that.channel,_that.nick,_that.isSelf,_that.reason);case IrcEvent_Invited() when invited != null:
+return invited(_that.channel,_that.by);case IrcEvent_Quit() when quit != null:
 return quit(_that.channel,_that.nick,_that.reason);case IrcEvent_NickChanged() when nickChanged != null:
 return nickChanged(_that.channel,_that.old,_that.new_,_that.isSelf);case IrcEvent_TopicChanged() when topicChanged != null:
 return topicChanged(_that.channel,_that.topic,_that.setBy);case IrcEvent_MemberList() when memberList != null:
@@ -1845,6 +2149,76 @@ as String,nick: null == nick ? _self.nick : nick // ignore: cast_nullable_to_non
 as String,isSelf: null == isSelf ? _self.isSelf : isSelf // ignore: cast_nullable_to_non_nullable
 as bool,reason: freezed == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
 as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class IrcEvent_Invited extends IrcEvent {
+  const IrcEvent_Invited({required this.channel, required this.by}): super._();
+  
+
+ final  String channel;
+ final  String by;
+
+/// Create a copy of IrcEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$IrcEvent_InvitedCopyWith<IrcEvent_Invited> get copyWith => _$IrcEvent_InvitedCopyWithImpl<IrcEvent_Invited>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is IrcEvent_Invited&&(identical(other.channel, channel) || other.channel == channel)&&(identical(other.by, by) || other.by == by));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,channel,by);
+}
+
+@override
+String toString() {
+    return 'IrcEvent.invited(channel: $channel, by: $by)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $IrcEvent_InvitedCopyWith<$Res> implements $IrcEventCopyWith<$Res> {
+  factory $IrcEvent_InvitedCopyWith(IrcEvent_Invited value, $Res Function(IrcEvent_Invited) _then) = _$IrcEvent_InvitedCopyWithImpl;
+@useResult
+$Res call({
+ String channel, String by
+});
+
+
+
+
+}
+/// @nodoc
+class _$IrcEvent_InvitedCopyWithImpl<$Res>
+    implements $IrcEvent_InvitedCopyWith<$Res> {
+  _$IrcEvent_InvitedCopyWithImpl(this._self, this._then);
+
+  final IrcEvent_Invited _self;
+  final $Res Function(IrcEvent_Invited) _then;
+
+/// Create a copy of IrcEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? channel = null,Object? by = null,}) {
+  return _then(IrcEvent_Invited(
+channel: null == channel ? _self.channel : channel // ignore: cast_nullable_to_non_nullable
+as String,by: null == by ? _self.by : by // ignore: cast_nullable_to_non_nullable
+as String,
   ));
 }
 

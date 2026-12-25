@@ -76,6 +76,10 @@ pub struct XmppConfig {
     pub extra_root_cert: Option<String>,
     /// Dial through this proxy instead of connecting directly. No fallback.
     pub proxy: Option<ProxyConfig>,
+    /// The proxy for file uploads when the server is dialled without one,
+    /// because it is on this machine. See `ServerConfig::file_proxy` on the IRC
+    /// side.
+    pub file_proxy: Option<ProxyConfig>,
 }
 
 impl std::fmt::Debug for XmppConfig {
@@ -90,6 +94,7 @@ impl std::fmt::Debug for XmppConfig {
             .field("nickname", &self.nickname)
             .field("extra_root_cert", &self.extra_root_cert)
             .field("proxy", &self.proxy)
+            .field("file_proxy", &self.file_proxy)
             .finish()
     }
 }
@@ -168,6 +173,9 @@ impl XmppConfig {
                 return Err(ConfigError::MissingRootCert(path.clone()).into());
             }
         }
+        if let Some(proxy) = &self.file_proxy {
+            proxy.validate()?;
+        }
         let host = self.dial_host()?;
         if let Some(proxy) = &self.proxy {
             proxy.validate()?;
@@ -199,6 +207,7 @@ mod tests {
             nickname: None,
             extra_root_cert: None,
             proxy: None,
+            file_proxy: None,
         }
     }
 

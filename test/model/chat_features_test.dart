@@ -207,6 +207,27 @@ void main() {
       settings.dispose();
     });
 
+    for (final (how, duration) in [
+      ('for an hour', const Duration(hours: 1)),
+      ('for good', null),
+    ]) {
+      test('unmuting $how goes back to mentions only', () async {
+        final settings = await AppSettings.load();
+        settings
+          ..setNotifyFor('p1', '#chat', NotifyLevel.mentions)
+          ..muteFor('p1', '#chat', duration);
+        expect(settings.notifyFor('p1', '#chat'), NotifyLevel.none);
+        settings.unmute('p1', '#chat');
+        expect(settings.notifyFor('p1', '#chat'), NotifyLevel.mentions);
+        settings
+          ..setNotifyFor('p1', '#chat', NotifyLevel.all)
+          ..muteFor('p1', '#chat', duration)
+          ..unmute('p1', '#chat');
+        expect(settings.notifyFor('p1', '#chat'), NotifyLevel.all);
+        settings.dispose();
+      });
+    }
+
     test('with no end is the Muted level itself', () async {
       SharedPreferences.setMockInitialValues({});
       final settings = await AppSettings.load();

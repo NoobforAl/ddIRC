@@ -26,7 +26,7 @@ use irc::client::Client;
 use irc::proto::{Command as Irc, Response};
 
 use crate::api::types::{AuthOutcome, ServerConfig};
-use crate::conn::actor::{irc_config, is_error_numeric};
+use crate::conn::actor::{alternative_nick, irc_config, is_error_numeric, refused_nick};
 use crate::conn::diagnose;
 use crate::conn::sasl::{Credentials, NotAttempted, SaslNegotiator, SaslOutcome};
 use crate::text::format;
@@ -118,6 +118,7 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
     // registration never completes, which is the case where the server's own
     // words are the most useful thing anyone could be told.
     let mut complaint: Option<String> = None;
+    let mut nicks_tried = 0;
 
     while let Some(message) = stream.next().await {
         let message = message.map_err(|e| {
@@ -136,6 +137,17 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
             }
         }
 
+        // As the actor does before it is registered; see `refused_nick`.
+        if let Some(refused) = refused_nick(&message.command) {
+            let Some(nick) = alternative_nick(config, nicks_tried) else {
+                return Err(refused);
+            };
+            nicks_tried += 1;
+            complaint = Some(refused);
+            send(Irc::NICK(nick))?;
+            continue;
+        }
+
         match &message.command {
             Irc::Response(Response::RPL_WELCOME, args) => {
                 // Quit before returning: this connection exists to be reported
@@ -146,9 +158,12 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
                         .first()
                         .cloned()
                         .unwrap_or_else(|| config.nickname.clone()),
-                    server: message.prefix.as_ref().map(|p| p.to_string()),
+                    server: message
+                        .prefix
+                        .as_ref()
+                        .map(std::string::ToString::to_string),
                     auth,
-                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 });
             }
             Irc::ERROR(reason) => {
@@ -239,12 +254,14 @@ mod tests {
             username: None,
             realname: None,
             channels: Vec::new(),
+            channel_keys: std::collections::HashMap::new(),
             sasl_account: None,
             sasl_password: None,
             nickserv_password: None,
             server_password: None,
             extra_root_cert: None,
             proxy: None,
+            file_proxy: None,
         }
     }
 }

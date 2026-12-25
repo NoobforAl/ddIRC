@@ -97,7 +97,7 @@ class NotificationRouter {
     if (!shouldNotify(
       enabled: settings.notifications,
       appInForeground: presence.inForeground,
-      conversationActive: identical(session.active, conversation),
+      conversationActive: session.isViewing(conversation),
       isChannel: conversation.isChannel,
       isMention: line.isMention,
       isSelf: line.isSelf,

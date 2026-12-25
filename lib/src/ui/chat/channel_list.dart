@@ -157,7 +157,7 @@ class _ChannelListState extends State<ChannelList> {
         if (archived) setState(() => _showArchived = false);
       case 'mute':
         if (muted) {
-          settings.setNotifyFor(profileId, conversation.name, NotifyLevel.all);
+          settings.unmute(profileId, conversation.name);
           return;
         }
         final duration = await showPointerMenu<int>(

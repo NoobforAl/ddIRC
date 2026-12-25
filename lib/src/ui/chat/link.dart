@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:url_launcher/url_launcher.dart';
@@ -234,7 +236,7 @@ class _OpenLinkDialog extends StatelessWidget {
               onPressed: () {
                 // Taken before the pop, which takes the context with it.
                 final messenger = ScaffoldMessenger.maybeOf(context);
-                Clipboard.setData(ClipboardData(text: address));
+                unawaited(Clipboard.setData(ClipboardData(text: address)));
                 Navigator.of(context).pop(false);
                 messenger?.showSnackBar(
                   const SnackBar(content: Text('Link copied')),

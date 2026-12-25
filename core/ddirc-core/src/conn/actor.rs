@@ -20,7 +20,7 @@ use irc::client::data::ProxyType;
 use irc::client::prelude::Config as IrcConfig;
 use irc::client::Client;
 use irc::proto::message::Tag;
-use irc::proto::{ChannelMode, Command as Irc, Message, Mode, Response};
+use irc::proto::{Command as Irc, Message, Response};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, timeout};
 use zeroize::Zeroizing;
@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 use crate::api::events::IrcEvent;
 use crate::api::types::{
     AuthOutcome, ChannelListing, ChatMessage, ConfigError, ConnectionStatus, MemberView, ReplyRef,
-    ServerConfig, Target, WhoisInfo,
+    Route, ServerConfig, Target, WhoisInfo,
 };
 use crate::conn::diagnose;
 use crate::conn::ratelimit::{ReceiveLimiter, SendLimiter};
@@ -66,7 +66,27 @@ const EVENT_QUEUE: usize = 1024;
 
 /// Cap on a single outgoing message, below the 512-byte IRC line limit with
 /// room for the command envelope the server adds.
-const MAX_MESSAGE_CHARS: usize = 400;
+const MAX_MESSAGE_BYTES: usize = 400;
+
+/// The longest line a server passes on, line ending included.
+const MAX_LINE: usize = 512;
+
+/// What to allow for our own `user@host`, which the server puts in front of a
+/// message before passing it on and which we are not always told: ten or so for
+/// the user, 63 for the host, and the `!` and `@`.
+const USER_AND_HOST: usize = 80;
+
+/// How long a connection must stay up before it counts as having worked. The
+/// XMPP side's rule and its reason: a server that welcomes a client and drops it
+/// at once succeeds every time by any lesser measure, and a backoff forgiven on
+/// each welcome never grows.
+const STABLE_AFTER: Duration = Duration::from_secs(30);
+
+/// How long a `LIST` may go without a line before it is taken to be over.
+const LIST_SILENCE: Duration = Duration::from_secs(45);
+
+/// The most channels remembered for coming back to.
+const MAX_REMEMBERED_CHANNELS: usize = 500;
 
 /// How long capability negotiation may take before it is abandoned.
 ///
@@ -216,6 +236,13 @@ pub enum ClientCommand {
     /// does succeed the backoff resets on registration anyway, so nothing is
     /// lost by keeping it.
     Reconnect,
+    /// Leave this machine by another way from now on, or not at all.
+    ///
+    /// If that changes anything the connection is dropped and dialled again the
+    /// new way, keeping its handle and so everything the UI holds for it. If it
+    /// changes nothing it is ignored, so it is safe to send on every settings
+    /// change. File transfers running the old way are stopped.
+    SetRoute(Route),
     /// Disconnect and stop reconnecting.
     Disconnect {
         reason: Option<String>,
@@ -248,6 +275,17 @@ pub enum ClientCommand {
 
 /// How long to keep a connection open after saying `QUIT`.
 const QUIT_LINGER: Duration = Duration::from_millis(750);
+
+/// How long the TCP connection, the proxy and the TLS handshake may take between
+/// them. The XMPP side's bound, for its reason: a proxy that accepts and never
+/// answers would otherwise hold the attempt open for ever. For the dead, not the
+/// slow; Tor circuits take a while.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long after that the server may take to welcome us. Longer than the wait
+/// for capabilities, and long enough for a server that looks up our hostname
+/// and ident before it says anything.
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Give a `QUIT` the chance to leave.
 ///
@@ -289,6 +327,20 @@ enum Disposition {
     /// a network that has just said no to a connection does not warm to the
     /// same one arriving every few seconds, and some answer that with a ban.
     Refused(String),
+    /// The way out changed. Dial again at once, or hold; nothing went wrong.
+    Rerouted,
+}
+
+/// What a command that arrives while there is no connection asks for.
+enum Offline {
+    /// The user asked to disconnect, or the UI went away.
+    Quit,
+    /// Try again now.
+    Retry,
+    /// The way out changed.
+    Rerouted,
+    /// Dealt with, or nothing that can be done offline.
+    Nothing,
 }
 
 /// A handle for driving a connection from outside the actor.
@@ -372,6 +424,25 @@ struct Actor {
     /// morning is one worth resuming this afternoon, however long it has been
     /// down in between.
     ever_registered: bool,
+    /// Why no connection may be made, while that is so. See [`Route::Hold`].
+    held: Option<String>,
+    /// The channels to be in, and the key each needs. Starts as the configured
+    /// list and follows what actually happens, so that a reconnect returns to the
+    /// channels joined by hand and not to the ones left.
+    wanted: Vec<(String, Option<Zeroizing<String>>)>,
+    /// Keys given with a `JOIN` that has not been answered.
+    keys: HashMap<String, Zeroizing<String>>,
+    /// How many of the alternative nicks this connection has been through.
+    nicks_tried: usize,
+    /// Whether the nick we asked for was taken and is still wanted. Often it is
+    /// our own previous connection holding it, which the server has yet to
+    /// notice is gone. Over once we have it, or once the user picks another.
+    regain: bool,
+    /// When this connection was welcomed.
+    welcomed: Option<Instant>,
+    /// Something about who is where was discarded because the UI was behind, so
+    /// what it shows may be wrong until it is told again.
+    rosters_stale: bool,
     /// Offers and transfers, by the id they were announced with.
     transfers: Transfers,
     /// The `LIST` currently being answered, if any.
@@ -391,7 +462,6 @@ struct Actor {
 }
 
 /// A `LIST` in progress: the best of what has arrived, and how much has.
-#[derive(Default)]
 struct Listing {
     /// Kept sorted-and-truncated lazily rather than on every reply — see
     /// [`Listing::push`].
@@ -403,6 +473,20 @@ struct Listing {
     truncated: bool,
     /// [`Self::seen`] at the last progress report.
     reported_at: u32,
+    /// When the last line of it arrived, or when it was asked for.
+    heard_at: Instant,
+}
+
+impl Default for Listing {
+    fn default() -> Self {
+        Self {
+            kept: Vec::new(),
+            seen: 0,
+            truncated: false,
+            reported_at: 0,
+            heard_at: Instant::now(),
+        }
+    }
 }
 
 impl Listing {
@@ -416,6 +500,7 @@ impl Listing {
     /// replies.
     fn push(&mut self, entry: ChannelListing) {
         self.seen = self.seen.saturating_add(1);
+        self.heard_at = Instant::now();
         self.kept.push(entry);
         if self.kept.len() >= MAX_LIST_KEPT * 2 {
             self.compact();
@@ -526,6 +611,14 @@ fn is_channel_target(target: &str) -> bool {
 impl Actor {
     fn new(config: ServerConfig, events: mpsc::Sender<IrcEvent>) -> Self {
         let session = Session::new(config.nickname.clone());
+        let wanted = config
+            .channels
+            .iter()
+            .map(|channel| {
+                let key = config.channel_keys.get(&channel.to_lowercase()).cloned();
+                (channel.clone(), key)
+            })
+            .collect();
         Self {
             config,
             events,
@@ -533,6 +626,13 @@ impl Actor {
             recv_limiter: ReceiveLimiter::new(Instant::now()),
             dropped_events: 0,
             ever_registered: false,
+            held: None,
+            wanted,
+            keys: HashMap::new(),
+            nicks_tried: 0,
+            regain: false,
+            welcomed: None,
+            rosters_stale: false,
             transfers: Transfers::default(),
             listing: None,
             whois: None,
@@ -545,7 +645,9 @@ impl Actor {
     /// Dropping rather than awaiting matters: blocking here would stop us
     /// reading the socket, and the server would eventually ping-timeout us.
     fn emit(&mut self, event: IrcEvent) {
+        let state = !matches!(event, IrcEvent::Message(_));
         if self.events.try_send(event).is_err() {
+            self.rosters_stale |= state;
             self.dropped_events = self.dropped_events.saturating_add(1);
         }
     }
@@ -572,6 +674,15 @@ impl Actor {
         let mut backoff = Backoff::default();
 
         loop {
+            if let Some(reason) = self.held.clone() {
+                self.status(ConnectionStatus::Disconnected, Some(reason));
+                if !self.wait_to_be_asked(&mut commands).await {
+                    return;
+                }
+                backoff.reset();
+                continue;
+            }
+
             if let Err(error) = self.config.validate() {
                 self.emit(IrcEvent::Error {
                     message: error.to_string(),
@@ -583,10 +694,14 @@ impl Actor {
 
             self.status(ConnectionStatus::Connecting, None);
 
-            let disposition = match self.connect_once(&mut commands, &mut backoff).await {
+            let mut outgoing = VecDeque::new();
+            let disposition = match self.connect_once(&mut commands, &mut outgoing).await {
                 Ok(disposition) => disposition,
                 Err(error) => Disposition::Lost(self.describe(&error)),
             };
+            if !matches!(disposition, Disposition::UserQuit) {
+                self.after_connection(&mut outgoing, &mut backoff);
+            }
 
             let (reason, refused) = match disposition {
                 Disposition::UserQuit => {
@@ -595,6 +710,12 @@ impl Actor {
                 }
                 Disposition::Lost(reason) => (reason, false),
                 Disposition::Refused(reason) => (reason, true),
+                Disposition::Rerouted => {
+                    self.session = Session::new(self.config.nickname.clone());
+                    // The delays measured the old way out.
+                    backoff.reset();
+                    continue;
+                }
             };
 
             // The session is per-connection; membership does not survive a drop.
@@ -609,16 +730,8 @@ impl Actor {
                 !self.ever_registered && backoff.attempt() >= MAX_ATTEMPTS_BEFORE_FIRST_SUCCESS;
             if refused || out_of_patience {
                 self.status(ConnectionStatus::Disconnected, Some(reason));
-                loop {
-                    match commands.recv().await {
-                        Some(ClientCommand::Reconnect) => break,
-                        Some(ClientCommand::Disconnect { .. }) | None => {
-                            self.status(ConnectionStatus::Disconnected, None);
-                            return;
-                        }
-                        // Anything else has nowhere to go while offline.
-                        Some(_) => {}
-                    }
+                if !self.wait_to_be_asked(&mut commands).await {
+                    return;
                 }
                 // Asked for by hand, so the delays start over rather than
                 // resuming at the five minutes the last attempt had reached.
@@ -631,14 +744,15 @@ impl Actor {
                 ConnectionStatus::Reconnecting {
                     // Rounded up: truncating showed "reconnecting in 0s" for
                     // any sub-second wait, which reads as a broken countdown.
-                    retry_in_secs: delay.as_secs_f64().ceil() as u64,
+                    retry_in_secs: delay.as_secs() + u64::from(delay.subsec_nanos() > 0),
                     attempt: backoff.attempt(),
                 },
                 Some(reason),
             );
 
-            // Stay responsive while waiting out the backoff. Exactly two
-            // things end the wait early: giving up, and being told to hurry.
+            // Stay responsive while waiting out the backoff. Exactly three
+            // things end the wait early: giving up, being told to hurry, and
+            // being given another way out.
             //
             // The loop matters. Without it any other command — a message typed
             // while offline — fell out of the `select!` and dropped straight
@@ -649,16 +763,135 @@ impl Actor {
             loop {
                 tokio::select! {
                     () = &mut wake => break,
-                    command = commands.recv() => match command {
-                        Some(ClientCommand::Disconnect { .. }) | None => {
+                    command = commands.recv() => match self.offline(command) {
+                        Offline::Quit => {
                             self.status(ConnectionStatus::Disconnected, None);
                             return;
                         }
-                        Some(ClientCommand::Reconnect) => break,
-                        // Commands issued while offline have nowhere to go.
-                        Some(_) => {}
+                        Offline::Retry => break,
+                        Offline::Rerouted => {
+                            backoff.reset();
+                            break;
+                        }
+                        Offline::Nothing => {}
                     }
                 }
+            }
+        }
+    }
+
+    /// Stopped: do nothing until a command says to try again. False when the
+    /// user is done with this connection.
+    async fn wait_to_be_asked(&mut self, commands: &mut mpsc::Receiver<ClientCommand>) -> bool {
+        loop {
+            match self.offline(commands.recv().await) {
+                Offline::Quit => {
+                    self.status(ConnectionStatus::Disconnected, None);
+                    return false;
+                }
+                // Also when held: `run` says again why nothing happens. Also
+                // after a refusal: from another address the answer may differ.
+                Offline::Retry | Offline::Rerouted => return true,
+                Offline::Nothing => {}
+            }
+        }
+    }
+
+    /// Handle a command that arrived while there is no connection to use.
+    ///
+    /// What cannot be done is said, not swallowed. Dropping it in silence is how
+    /// a message typed while reconnecting vanished: the composer had been
+    /// cleared, and nothing anywhere said it had not been sent.
+    fn offline(&mut self, command: Option<ClientCommand>) -> Offline {
+        match command {
+            None | Some(ClientCommand::Disconnect { .. }) => Offline::Quit,
+            Some(ClientCommand::Reconnect) => Offline::Retry,
+            Some(ClientCommand::SetRoute(route)) => {
+                if self.set_route(route) {
+                    Offline::Rerouted
+                } else {
+                    Offline::Nothing
+                }
+            }
+            // A transfer has a connection of its own and may still be running.
+            Some(ClientCommand::CancelTransfer { id }) => {
+                self.cancel_transfer(id);
+                Offline::Nothing
+            }
+            // Sent by the app and not by a person, and sent again once online.
+            Some(ClientCommand::SetAvailability { .. } | ClientCommand::CatchUpChats { .. }) => {
+                Offline::Nothing
+            }
+            Some(_) => {
+                self.emit(IrcEvent::Error {
+                    message: "Not connected, so that was not sent.".to_owned(),
+                    fatal: false,
+                });
+                Offline::Nothing
+            }
+        }
+    }
+
+    /// Take on another way out. True if it differs from the one in use.
+    fn set_route(&mut self, route: Route) -> bool {
+        match route {
+            Route::Hold { reason } => {
+                if self.held.as_ref() == Some(&reason) {
+                    return false;
+                }
+                self.held = Some(reason);
+            }
+            Route::Open { proxy, file_proxy } => {
+                if self.held.is_none()
+                    && self.config.proxy == proxy
+                    && self.config.file_proxy == file_proxy
+                {
+                    return false;
+                }
+                self.config.proxy = proxy;
+                self.config.file_proxy = file_proxy;
+                // Held rather than ended when this network cannot go that way
+                // (an onion address with no proxy): the next route may do.
+                self.held = self.config.validate().err().map(|e| e.to_string());
+            }
+        }
+        // Each runs on a connection of its own, made the old way.
+        for (_, cancel) in self.transfers.running.drain() {
+            let _ = cancel.try_send(());
+        }
+        true
+    }
+
+    /// Open the connection, listening for commands while it takes its time.
+    ///
+    /// The dial has no deadline of its own and used to be awaited alone, so a
+    /// proxy that accepted and said nothing left the network at "Connecting" for
+    /// ever, and a disconnect was only read once the dial had succeeded - by
+    /// which time the server had been sent a nick and a password.
+    async fn dial(
+        &mut self,
+        commands: &mut mpsc::Receiver<ClientCommand>,
+    ) -> Result<Result<Client, Disposition>, ConnectionError> {
+        let config = irc_config(&self.config);
+        let mut dialling = Box::pin(Client::from_config(config));
+        let deadline = sleep(DIAL_TIMEOUT);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                client = &mut dialling => return Ok(Ok(client?)),
+                () = &mut deadline => {
+                    return Ok(Err(Disposition::Lost(format!(
+                        "{} did not answer within {} seconds.",
+                        self.config.host,
+                        DIAL_TIMEOUT.as_secs()
+                    ))));
+                }
+                command = commands.recv() => match self.offline(command) {
+                    Offline::Quit => return Ok(Err(Disposition::UserQuit)),
+                    Offline::Rerouted => return Ok(Err(Disposition::Rerouted)),
+                    // Already trying.
+                    Offline::Retry | Offline::Nothing => {}
+                },
             }
         }
     }
@@ -667,9 +900,12 @@ impl Actor {
     async fn connect_once(
         &mut self,
         commands: &mut mpsc::Receiver<ClientCommand>,
-        backoff: &mut Backoff,
+        outgoing: &mut VecDeque<Message>,
     ) -> Result<Disposition, ConnectionError> {
-        let mut client = Client::from_config(irc_config(&self.config)).await?;
+        let mut client = match self.dial(commands).await? {
+            Ok(client) => client,
+            Err(disposition) => return Ok(disposition),
+        };
         let mut stream = client.stream()?;
         let sender = client.sender();
 
@@ -698,7 +934,6 @@ impl Actor {
             self.config.realname().to_owned(),
         ))?;
 
-        let mut outgoing: VecDeque<Message> = VecDeque::new();
         let mut send_limiter = SendLimiter::new(Instant::now());
 
         // Capability negotiation is the one exchange here where the server sets
@@ -708,6 +943,8 @@ impl Actor {
         // is the same 30 seconds the local server grants a client of its own.
         let negotiation_deadline = sleep(CAP_NEGOTIATION_TIMEOUT);
         tokio::pin!(negotiation_deadline);
+        let registration_deadline = sleep(REGISTRATION_TIMEOUT);
+        tokio::pin!(registration_deadline);
 
         loop {
             // Arm a timer only when something is waiting to go out, so a quiet
@@ -732,6 +969,27 @@ impl Actor {
                         auth = self.auth_outcome(outcome);
                     }
                     self.client_tags = sasl.granted("message-tags");
+                }
+
+                // A server that was asked for its channels and went quiet. The
+                // browser would otherwise wait for the rest for ever, and every
+                // later request would be ignored as already running.
+                () = async {
+                    match self.listing.as_ref().map(|l| l.heard_at) {
+                        Some(at) => tokio::time::sleep_until((at + LIST_SILENCE).into()).await,
+                        None => std::future::pending().await,
+                    }
+                } => self.finish_listing(),
+
+                // A server that took the connection and never welcomed us.
+                // Nothing else notices: it may be answering our pings.
+                () = &mut registration_deadline, if !registered => {
+                    return Ok(Disposition::Lost(format!(
+                        "{} took the connection and did not complete it within \
+                         {} seconds.",
+                        self.config.host,
+                        REGISTRATION_TIMEOUT.as_secs()
+                    )));
                 }
 
                 // Flush one queued command when the rate limiter allows.
@@ -763,6 +1021,14 @@ impl Actor {
                         linger(&mut stream).await;
                         return Ok(Disposition::UserQuit);
                     }
+                    if let ClientCommand::SetRoute(route) = command {
+                        if self.set_route(route) {
+                            let _ = sender.send(Irc::QUIT(Some("ddIRC".to_owned())));
+                            linger(&mut stream).await;
+                            return Ok(Disposition::Rerouted);
+                        }
+                        continue;
+                    }
                     // The file commands are handled here rather than in
                     // `queue` because two of them are async — binding a port
                     // and asking the routing table for an address — and
@@ -770,15 +1036,15 @@ impl Actor {
                     // message at all.
                     match command {
                         ClientCommand::SendFile { target, path } => {
-                            self.send_file(&mut outgoing, target, path).await;
+                            self.send_file(outgoing, target, path).await;
                         }
                         ClientCommand::AcceptFile { id, directory } => {
-                            self.accept_file(&mut outgoing, id, directory).await;
+                            self.accept_file(outgoing, id, directory).await;
                         }
                         ClientCommand::CancelTransfer { id } => {
                             self.cancel_transfer(id);
                         }
-                        other => self.queue(&mut outgoing, other),
+                        other => self.queue(outgoing, other),
                     }
                 }
 
@@ -820,22 +1086,44 @@ impl Actor {
                         self.client_tags = sasl.granted("message-tags");
                     }
 
-                    // The answer to our own `LIST` is exempt from flood
-                    // protection, and only while we are waiting for one.
-                    //
-                    // The limiter exists to bound what a server or another
-                    // user can push at us unasked. A directory we requested is
-                    // neither: it is one reply that happens to arrive as fifty
-                    // thousand lines, and metering it would mean discarding
-                    // most of the answer and then reporting the loss as a
-                    // flood. What bounds it instead is `MAX_LIST_REPLIES`,
-                    // after which the exemption ends with the request.
-                    let asked_for = self.listing.is_some() && is_list_reply(&message);
-                    if !asked_for && !self.recv_limiter.admit(Instant::now()) {
+                    // Who is here and what is so does not count against the flood
+                    // limit. After a netsplit it is hundreds of lines at once,
+                    // and discarding some left people in the list who had gone
+                    // and out of it who were there, until the next reconnect.
+                    if !is_state(&message.command, self.listing.is_some())
+                        && !self.recv_limiter.admit(Instant::now())
+                    {
                         continue;
                     }
 
-                    self.handle(&message, &mut registered, &auth, backoff, &mut outgoing);
+                    // Welcomed with negotiation still open: a server that has
+                    // never heard of `CAP`. Settled first, because what happens
+                    // on being welcomed is decided by how it ended - with this
+                    // left to its timeout, the NickServ password was not sent.
+                    if matches!(message.command, Irc::Response(Response::RPL_WELCOME, _))
+                        && !sasl.is_finished()
+                    {
+                        // Not answered with the `CAP END` it would like to send.
+                        if let Some(outcome) = sasl.abandon().outcome {
+                            auth = self.auth_outcome(outcome);
+                        }
+                    }
+
+                    if let Some(refused) = refused_nick(&message.command) {
+                        if registered {
+                            self.emit(IrcEvent::Error { message: refused, fatal: false });
+                        } else if let Some(nick) = alternative_nick(&self.config, self.nicks_tried) {
+                            self.nicks_tried += 1;
+                            sender.send(Irc::NICK(nick))?;
+                        } else {
+                            return Ok(Disposition::Lost(format!(
+                                "{refused} None of the alternatives is free either."
+                            )));
+                        }
+                        continue;
+                    }
+
+                    self.handle(&message, &mut registered, &auth, outgoing);
                 }
             }
 
@@ -882,6 +1170,12 @@ impl Actor {
     fn queue(&mut self, outgoing: &mut VecDeque<Message>, command: ClientCommand) {
         match command {
             ClientCommand::Join { channel, key } => {
+                if let Some(key) = &key {
+                    if self.keys.len() < MAX_REMEMBERED_CHANNELS {
+                        self.keys
+                            .insert(channel.to_lowercase(), Zeroizing::new(key.clone()));
+                    }
+                }
                 let command = match key {
                     Some(key) => Irc::JOIN(channel, Some(key), None),
                     None => Irc::JOIN(channel, None, None),
@@ -909,7 +1203,7 @@ impl Actor {
                 }
             }
             ClientCommand::SendMessage { target, text } => {
-                for line in sanitize_outgoing(&text) {
+                for line in sanitize_outgoing(&text, self.room_for(&target, false)) {
                     self.echo(&target, &line, false, None);
                     outgoing.push_back(Message::from(Irc::PRIVMSG(target.clone(), line)));
                 }
@@ -928,7 +1222,10 @@ impl Actor {
                     .clone()
                     .filter(|_| self.client_tags)
                     .map(|msgid| vec![Tag(REPLY_TAG.to_owned(), Some(msgid))]);
-                for (i, line) in sanitize_outgoing(&quoted).into_iter().enumerate() {
+                for (i, line) in sanitize_outgoing(&quoted, self.room_for(&target, false))
+                    .into_iter()
+                    .enumerate()
+                {
                     let first = i == 0;
                     let msgid = reply.msgid.as_deref().filter(|_| first);
                     self.echo(&target, &line, false, msgid);
@@ -940,7 +1237,7 @@ impl Actor {
                 }
             }
             ClientCommand::SendAction { target, text } => {
-                for line in sanitize_outgoing(&text) {
+                for line in sanitize_outgoing(&text, self.room_for(&target, true)) {
                     self.echo(&target, &line, true, None);
                     outgoing.push_back(Message::from(Irc::PRIVMSG(
                         target.clone(),
@@ -968,7 +1265,10 @@ impl Actor {
                     outgoing.push_back(Message::from(Irc::WHOIS(None, nick)));
                 }
             }
-            ClientCommand::SetNick(nick) => outgoing.push_back(Message::from(Irc::NICK(nick))),
+            ClientCommand::SetNick(nick) => {
+                self.regain = false;
+                outgoing.push_back(Message::from(Irc::NICK(nick)));
+            }
             ClientCommand::SetTopic { channel, topic } => {
                 // A topic is one protocol line, so newlines are collapsed
                 // rather than split the way a message would be — sending the
@@ -985,7 +1285,7 @@ impl Actor {
             // getting here at all means it raced the connection coming back.
             ClientCommand::Reconnect => {}
             // Handled before reaching the queue.
-            ClientCommand::Disconnect { .. } => {}
+            ClientCommand::Disconnect { .. } | ClientCommand::SetRoute(_) => {}
             // Also handled before reaching the queue: two of the three are
             // async, and only one of them produces a protocol message at all.
             // Listed rather than caught by a wildcard, so that a command added
@@ -1008,6 +1308,28 @@ impl Actor {
                 });
             }
         }
+    }
+
+    /// How many bytes of text fit in one message to `target`.
+    ///
+    /// Counted as the server will pass it on, which is longer than what we send:
+    /// our whole address goes in front. Whatever is over the limit there is cut
+    /// off for everybody else, and nothing says so.
+    fn room_for(&self, target: &str, is_action: bool) -> usize {
+        let around = ":".len()
+            + self.session.nick().len()
+            + USER_AND_HOST
+            + " PRIVMSG ".len()
+            + target.len()
+            + " :".len()
+            + "\r\n".len()
+            + if is_action {
+                "\u{01}ACTION \u{01}".len()
+            } else {
+                0
+            };
+        // The floor is for a target too long to be real.
+        MAX_LINE.saturating_sub(around).clamp(64, MAX_MESSAGE_BYTES)
     }
 
     /// Emit one of our own messages back to the UI.
@@ -1069,10 +1391,23 @@ impl Actor {
         if total > 0 {
             // Sent directly: routing it through `emit` risks dropping the very
             // notice that explains the drops.
-            let _ = self.events.try_send(IrcEvent::MessagesDropped {
+            let told = self.events.try_send(IrcEvent::MessagesDropped {
                 channel: None,
                 count: total,
             });
+            if told.is_err() {
+                // Full, which is why there is something to report. Said later.
+                self.dropped_events = total;
+            }
+        }
+        // Once the UI has caught up, give it the lists again: what was discarded
+        // may have been somebody arriving or leaving.
+        if self.rosters_stale && self.events.capacity() > self.events.max_capacity() / 2 {
+            self.rosters_stale = false;
+            let channels: Vec<String> = self.session.channels().map(|c| c.name.clone()).collect();
+            for channel in channels {
+                self.emit_member_list(&channel);
+            }
         }
     }
 
@@ -1082,18 +1417,29 @@ impl Actor {
         message: &Message,
         registered: &mut bool,
         auth: &AuthOutcome,
-        backoff: &mut Backoff,
         outgoing: &mut VecDeque<Message>,
     ) {
         let source = message.source_nickname().map(str::to_owned);
 
+        if self.regain && matches!(message.command, Irc::QUIT(..) | Irc::NICK(..)) {
+            let wanted = &self.config.nickname;
+            if source
+                .as_ref()
+                .is_some_and(|nick| nick.eq_ignore_ascii_case(wanted))
+            {
+                // Asked for once. Somebody else may be quicker, and trying again
+                // and again would be a fight over it.
+                self.regain = false;
+                outgoing.push_back(Message::from(Irc::NICK(wanted.clone())));
+            }
+        }
+
         match &message.command {
             Irc::Response(Response::RPL_WELCOME, args) => {
                 *registered = true;
-                // Only reset backoff once registration succeeds. Resetting when
-                // the socket opens would hot-loop against a server that accepts
-                // then immediately drops us.
-                backoff.reset();
+                // Forgiving the backoff waits until the connection has lasted.
+                // See `STABLE_AFTER`.
+                self.welcomed = Some(Instant::now());
 
                 if let Some(nick) = args.first() {
                     self.session.set_nick(nick);
@@ -1137,11 +1483,27 @@ impl Actor {
             }
             // 322: <nick> <channel> <#visible> :<topic>
             Irc::Response(Response::RPL_LIST, args) => self.on_list_reply(args),
+            // 263: <nick> <command> :try again later. In place of an answer, so
+            // there is nothing more to wait for.
+            Irc::Response(Response::RPL_TRYAGAIN, args) => {
+                match args.get(1).map(String::as_str) {
+                    Some("LIST") => self.finish_listing(),
+                    Some("WHOIS") => self.whois = None,
+                    _ => {}
+                }
+                self.emit(IrcEvent::Error {
+                    message: args.last().map(|m| format::strip(m)).unwrap_or_default(),
+                    fatal: false,
+                });
+            }
             // 323: <nick> :End of /LIST
             Irc::Response(Response::RPL_LISTEND, _) => self.finish_listing(),
             // 332: <nick> <channel> :<topic>
             Irc::Response(Response::RPL_TOPIC, args) => {
                 if let (Some(channel), Some(topic)) = (args.get(1), args.get(2)) {
+                    if self.session.channel(channel).is_none() {
+                        return;
+                    }
                     self.session.on_topic(channel, topic);
                     let (channel, topic) = (channel.clone(), format::strip(topic));
                     self.emit(IrcEvent::TopicChanged {
@@ -1179,18 +1541,38 @@ impl Actor {
                     whois.secure = true;
                 }
             }
+            // 422 is "there is no message of the day", which is not an error.
+            Irc::Response(Response::ERR_NOMOTD, _) => {}
             Irc::Response(response, args) if is_error_numeric(*response) => {
                 let message = args
                     .last()
                     .cloned()
                     .unwrap_or_else(|| format!("{response:?}"));
+                let message = if *response == Response::ERR_BADCHANNELKEY {
+                    // Servers say "Cannot join channel (+k)", which tells nobody
+                    // what to do about it.
+                    "This channel needs its password: /join #channel password".to_owned()
+                } else {
+                    format::strip(&message)
+                };
+                // Which channel, when it is about one: "Cannot join channel (+k)"
+                // says nothing to somebody whose reconnect just asked for twelve.
+                let message = match args.get(1) {
+                    Some(name)
+                        if args.len() > 2 && is_channel_name(name) && !message.contains(name) =>
+                    {
+                        format!("{name}: {message}")
+                    }
+                    _ => message,
+                };
                 self.emit(IrcEvent::Error {
-                    message: format::strip(&message),
+                    message,
                     fatal: false,
                 });
             }
 
-            Irc::TOPIC(channel, Some(topic)) => {
+            // Only for a channel we are in; see `is_state`.
+            Irc::TOPIC(channel, Some(topic)) if self.session.channel(channel).is_some() => {
                 self.session.on_topic(channel, topic);
                 self.emit(IrcEvent::TopicChanged {
                     channel: channel.clone(),
@@ -1202,6 +1584,9 @@ impl Actor {
                 let Some(nick) = source else { return };
                 if self.session.on_join(channel, &nick) {
                     let is_self = self.session.is_self(&nick);
+                    if is_self {
+                        self.remember(channel);
+                    }
                     self.emit(IrcEvent::Joined {
                         channel: channel.clone(),
                         nick: nick.clone(),
@@ -1227,6 +1612,9 @@ impl Actor {
                     .known_nick(&nick)
                     .unwrap_or_else(|| nick.clone());
                 if self.session.on_part(channel, &nick) {
+                    if is_self {
+                        self.forget(channel);
+                    }
                     self.emit(IrcEvent::Parted {
                         channel: channel.clone(),
                         nick,
@@ -1253,6 +1641,11 @@ impl Actor {
                     .known_nick(victim)
                     .unwrap_or_else(|| victim.clone());
                 if self.session.on_part(channel, victim) {
+                    // Not rejoined on the next reconnect either: walking back in
+                    // after being put out is how a kick becomes a ban.
+                    if is_self {
+                        self.forget(channel);
+                    }
                     let by = source.as_deref().unwrap_or("the server");
                     let why = match reason.as_deref().map(format::strip) {
                         Some(why) if !why.is_empty() => format!("kicked by {by}: {why}"),
@@ -1285,11 +1678,45 @@ impl Actor {
                     self.emit_member_changed(&channel, &filed_as, &filed_as);
                 }
             }
+            // Also sent about other people, by a server with `invite-notify`,
+            // which is not ours to act on.
+            Irc::INVITE(whom, channel) => {
+                let Some(by) = source else { return };
+                // What is read is what would be joined, so a name that would not
+                // look like itself is turned away rather than tidied.
+                let plain = |name: &str| {
+                    name.chars().count() <= MAX_INVITE_NAME
+                        && !name.chars().any(|c| {
+                            format::is_forbidden(c)
+                                || format::is_invisible(c)
+                                || c.is_whitespace()
+                                || c == ','
+                        })
+                };
+                let sound = is_channel_name(channel) && plain(channel) && plain(&by);
+                if sound && self.session.is_self(whom) {
+                    self.emit(IrcEvent::Invited {
+                        channel: channel.clone(),
+                        by,
+                    });
+                }
+            }
             Irc::NICK(new) => {
                 let Some(old) = source else { return };
                 let is_self = self.session.is_self(&old);
                 let filed_as = self.session.known_nick(&old).unwrap_or_else(|| old.clone());
-                for channel in self.session.on_nick_change(&old, new) {
+                let channels = self.session.on_nick_change(&old, new);
+                // In no channel there is nowhere it would show, and our own name
+                // has changed all the same.
+                if is_self && channels.is_empty() {
+                    self.emit(IrcEvent::NickChanged {
+                        channel: String::new(),
+                        old: old.clone(),
+                        new: new.clone(),
+                        is_self,
+                    });
+                }
+                for channel in channels {
                     self.emit(IrcEvent::NickChanged {
                         channel: channel.clone(),
                         old: old.clone(),
@@ -1317,7 +1744,12 @@ impl Actor {
                     self.emit_member_changed(&channel, &filed_as, &filed_as);
                 }
             }
-            Irc::ChannelMODE(channel, modes) => self.on_mode(channel, modes, source),
+            // As the server wrote it; see `vendor/irc-proto/src/command.rs`.
+            Irc::Raw(command, args) if command.eq_ignore_ascii_case("MODE") => {
+                if let [channel, modes, params @ ..] = args.as_slice() {
+                    self.on_mode(channel, modes, params, source);
+                }
+            }
 
             Irc::PRIVMSG(target, text) => self.on_chat(
                 target,
@@ -1343,6 +1775,12 @@ impl Actor {
     /// Finish registration: authenticate via NickServ if SASL did not, then
     /// join the configured channels.
     fn on_registered(&mut self, auth: &AuthOutcome, outgoing: &mut VecDeque<Message>) {
+        self.regain = self.nicks_tried > 0
+            && !self
+                .session
+                .nick()
+                .eq_ignore_ascii_case(&self.config.nickname);
+
         if matches!(auth, AuthOutcome::NickServFallback { .. }) {
             if let Some(password) = &self.config.nickserv_password {
                 // Sent as a normal message so it is rate limited like any other.
@@ -1354,8 +1792,9 @@ impl Actor {
             }
         }
 
-        for channel in &self.config.channels {
-            outgoing.push_back(Message::from(Irc::JOIN(channel.clone(), None, None)));
+        for (channel, key) in &self.wanted {
+            let key = key.as_ref().map(|key| key.as_str().to_owned());
+            outgoing.push_back(Message::from(Irc::JOIN(channel.clone(), key, None)));
         }
 
         // From here on, a lost connection is one worth resuming without
@@ -1368,6 +1807,66 @@ impl Actor {
             auth: auth.clone(),
         });
         self.status(ConnectionStatus::Connected, None);
+    }
+
+    /// We are in a channel, so a reconnect should come back to it.
+    fn remember(&mut self, channel: &str) {
+        let name = channel.to_lowercase();
+        let key = self.keys.remove(&name);
+        if let Some(known) = self
+            .wanted
+            .iter_mut()
+            .find(|(wanted, _)| wanted.to_lowercase() == name)
+        {
+            // One given just now is the one that worked.
+            if key.is_some() {
+                known.1 = key;
+            }
+        } else if self.wanted.len() < MAX_REMEMBERED_CHANNELS {
+            self.wanted.push((channel.to_owned(), key));
+        }
+    }
+
+    /// We are no longer in a channel, by choice or by somebody else's.
+    fn forget(&mut self, channel: &str) {
+        let name = channel.to_lowercase();
+        self.wanted
+            .retain(|(wanted, _)| wanted.to_lowercase() != name);
+    }
+
+    /// The connection is gone. Settle what was waiting on it.
+    fn after_connection(&mut self, outgoing: &mut VecDeque<Message>, backoff: &mut Backoff) {
+        if self
+            .welcomed
+            .take()
+            .is_some_and(|at| at.elapsed() >= STABLE_AFTER)
+        {
+            backoff.reset();
+        }
+        self.nicks_tried = 0;
+        self.keys.clear();
+        self.finish_listing();
+        self.whois = None;
+        // Shown as sent the moment they were typed, and paced out after. What is
+        // left here never went.
+        let unsent = outgoing
+            .drain(..)
+            .filter(|m| {
+                matches!(&m.command, Irc::PRIVMSG(target, text)
+                    if target != "NickServ" && (!text.starts_with('\u{01}')
+                        || text.starts_with("\u{01}ACTION ")))
+            })
+            .count();
+        if unsent > 0 {
+            let lines = if unsent == 1 { "line" } else { "lines" };
+            self.emit(IrcEvent::Error {
+                message: format!(
+                    "The connection was lost before the last {unsent} {lines} you wrote had been \
+                     sent."
+                ),
+                fatal: false,
+            });
+        }
     }
 
     /// Whether a numeric is about the nick a pending `WHOIS` asked after.
@@ -1417,9 +1916,11 @@ impl Actor {
             // 319: <me> <nick> :<channels> — may arrive more than once.
             Response::RPL_WHOISCHANNELS => {
                 if let Some(list) = args.get(2) {
+                    // As many as anybody could be in, however long it goes on.
+                    let room = MAX_REMEMBERED_CHANNELS.saturating_sub(whois.channels.len());
                     whois
                         .channels
-                        .extend(list.split_whitespace().map(str::to_owned));
+                        .extend(list.split_whitespace().take(room).map(str::to_owned));
                 }
             }
             // 301: <me> <nick> :<away message>
@@ -1501,33 +2002,11 @@ impl Actor {
 
     /// Apply a channel mode change.
     ///
-    /// The crate's own `takes_arg` is a hardcoded table that is wrong for `-l`
-    /// (it claims a parameter that is not sent), which would shift every later
-    /// argument and attribute privileges to the wrong member. So we keep only
-    /// the order of modes and arguments — which the crate does preserve — and
-    /// re-align them against the server's advertised `CHANMODES`.
-    fn on_mode(&mut self, channel: &str, modes: &[Mode<ChannelMode>], source: Option<String>) {
-        let mut mode_string = String::new();
-        let mut params: Vec<String> = Vec::new();
-        let mut current_sign = None;
-
-        for mode in modes {
-            let (sign, inner, arg) = match mode {
-                Mode::Plus(inner, arg) => ('+', inner, arg),
-                Mode::Minus(inner, arg) => ('-', inner, arg),
-                Mode::NoPrefix(inner) => ('+', inner, &None),
-            };
-            if current_sign != Some(sign) {
-                mode_string.push(sign);
-                current_sign = Some(sign);
-            }
-            mode_string.push_str(&inner.to_string());
-            if let Some(arg) = arg {
-                params.push(arg.clone());
-            }
-        }
-
-        let affected = self.session.on_mode(channel, &mode_string, &params);
+    /// Given the letters and arguments as they were sent, because which letters
+    /// take an argument is for the server's `CHANMODES` to say, and getting one
+    /// wrong attributes every later argument to the wrong member.
+    fn on_mode(&mut self, channel: &str, modes: &str, params: &[String], source: Option<String>) {
+        let affected = self.session.on_mode(channel, modes, params);
         if !affected.is_empty() {
             self.emit(IrcEvent::ModeChanged {
                 channel: channel.to_owned(),
@@ -1643,23 +2122,39 @@ impl Actor {
 
         // Before the resume request below as well as before the dial: an offer
         // that may not be taken up gets nothing said to its sender either.
+        let server_here = transfer::is_this_machine(&self.config.host);
+        // Someone on this machine offering through a server on this machine: the
+        // app's own local server. That never leaves it, so it is not proxied, as
+        // the connection it arrived on is not. Everything else goes the way
+        // files go - which the server being here does not change, because what
+        // is here may be a bouncer, or a tunnel to somewhere else.
+        let stays_here = server_here
+            && self.config.proxy.is_none()
+            && pending
+                .offer
+                .addr
+                .is_some_and(|addr| addr.to_canonical().is_loopback());
+        let proxy = self.config.file_route().filter(|_| !stays_here).cloned();
         if let Some(addr) = pending.offer.addr {
-            let allowed = transfer::check_destination(
-                addr,
-                self.config.proxy.is_some(),
-                transfer::is_this_machine(&self.config.host),
-            );
+            let allowed = transfer::check_destination(addr, proxy.is_some(), server_here);
             if let Err(e) = allowed {
                 self.emit(ended(id, pending.channel, pending.offer.filename, Err(e)));
                 return;
             }
         }
 
+        let path = std::path::Path::new(&directory).join(&pending.offer.filename);
+        let Some(claim) = transfer::claim(&path) else {
+            let filename = pending.offer.filename;
+            let taken = TransferError::AlreadyDownloading(filename.clone());
+            self.emit(ended(id, pending.channel, filename, Err(taken)));
+            return;
+        };
+
         let (cancel_tx, mut cancel_rx) = mpsc::channel(1);
         self.transfers.running.insert(id, cancel_tx);
 
         let events = self.events.clone();
-        let proxy = self.config.proxy.clone();
         let channel = pending.channel;
         let filename = pending.offer.filename.clone();
         let from = pending.from.clone();
@@ -1674,6 +2169,8 @@ impl Actor {
             .await;
 
         tokio::spawn(async move {
+            // Held until the file is finished with, however that comes about.
+            let _claim = claim;
             let started = IrcEvent::FileTransferStarted {
                 id,
                 channel: channel.clone(),
@@ -1854,8 +2351,7 @@ impl Actor {
         let id = self.transfers.next();
         let filename = PathBuf::from(&path)
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
+            .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
 
         // The rule this whole module exists to keep. Behind a proxy a normal
         // offer would publish the address the proxy is there to hide, and the
@@ -1882,7 +2378,15 @@ impl Actor {
             let advertised = transfer::routable_address(&self.config.host)
                 .await
                 .ok_or(TransferError::NoRoutableAddress)?;
-            let (listener, listening) = transfer::listen().await?;
+            // The same rule for a server that is dialled without the proxy
+            // because it is on this machine: an offer that stays here gives
+            // nothing away, and any other does.
+            if self.config.file_route().is_some()
+                && !std::net::Ipv4Addr::from(advertised).is_loopback()
+            {
+                return Err(TransferError::WouldDiscloseAddressBySending);
+            }
+            let (listener, listening) = transfer::listen(advertised).await?;
             Ok::<_, TransferError>((size, advertised, listener, listening))
         }
         .await;
@@ -1983,13 +2487,15 @@ impl Actor {
         // connection is made — the user decides, because accepting means
         // dialling an address a stranger chose.
         let trimmed = text.trim_matches('\u{01}');
+        let is_ctcp = text.starts_with('\u{01}');
         let (body, is_action) = match trimmed.strip_prefix("ACTION ") {
-            Some(rest) => (rest, true),
-            None if text.starts_with('\u{01}') => {
+            // Only inside the marks. "ACTION stations" is something people say.
+            Some(rest) if is_ctcp => (rest, true),
+            _ if is_ctcp => {
                 self.on_ctcp(target, trimmed, &sender, is_notice, outgoing);
                 return;
             }
-            None => (text, false),
+            _ => (text, false),
         };
 
         let is_self = self.session.is_self(&sender);
@@ -1998,7 +2504,16 @@ impl Actor {
         let target = if self.session.is_self(target) {
             Target::Direct(sender.clone())
         } else {
-            Target::Channel(target.to_owned())
+            // "@#channel" is a message to that channel's operators, and belongs
+            // in it rather than in a conversation of its own.
+            let marks = &self.session.isupport.prefixes;
+            let name = target.trim_start_matches(|c| marks.is_prefix_char(c));
+            let name = if self.session.channel(name).is_some() {
+                name
+            } else {
+                target
+            };
+            Target::Channel(name.to_owned())
         };
 
         let sender_prefix = self
@@ -2025,7 +2540,7 @@ impl Actor {
 
         let message = ChatMessage {
             // Own messages never count as mentions of ourselves.
-            is_mention: !is_self && self.session.is_mention(body),
+            is_mention: !is_self && self.session.is_mention(&format::strip(body)),
             target,
             sender,
             sender_prefix,
@@ -2103,25 +2618,31 @@ impl Actor {
 ///
 /// Newlines are the important part: without splitting them, a message
 /// containing CRLF would inject arbitrary commands into our own session.
-fn sanitize_outgoing(text: &str) -> Vec<String> {
-    text.lines()
-        .flat_map(|line| {
-            // Strip control characters a user could not have meant to send,
-            // but keep formatting codes so deliberate styling still works.
-            let cleaned: String = line
-                .chars()
-                .filter(|c| !matches!(*c, '\r' | '\n' | '\0'))
-                .collect();
-
-            cleaned
-                .chars()
-                .collect::<Vec<_>>()
-                .chunks(MAX_MESSAGE_CHARS)
-                .map(|chunk| chunk.iter().collect::<String>())
-                .collect::<Vec<_>>()
-        })
-        .filter(|line| !line.trim().is_empty())
-        .collect()
+fn sanitize_outgoing(text: &str, room: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        // Strip control characters a user could not have meant to send, but keep
+        // formatting codes so deliberate styling still works.
+        let cleaned: String = line
+            .chars()
+            .filter(|c| !matches!(*c, '\r' | '\n' | '\0'))
+            .collect();
+        // By bytes, because that is what a line is limited in: by characters, a
+        // message in Persian or Chinese was two or three times too long and lost
+        // its second half.
+        let mut rest = cleaned.as_str();
+        while !rest.is_empty() {
+            let mut end = rest.len().min(room);
+            while !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            let (part, after) = rest.split_at(end);
+            lines.push(part.to_owned());
+            rest = after;
+        }
+    }
+    lines.retain(|line| !line.trim().is_empty());
+    lines
 }
 
 /// Build the crate's config.
@@ -2256,19 +2777,75 @@ fn parse_server_time(value: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
-/// True for the three numerics that make up the answer to a `LIST`.
+/// Whether a line says who is where or what is so, and so has to be applied
+/// however many of them come at once. Everything else is subject to the flood
+/// limit.
 ///
-/// Kept next to the flood limiter's only exemption, because that is the one
-/// thing it decides: which lines are allowed to arrive faster than a person
-/// could have caused them.
-fn is_list_reply(message: &Message) -> bool {
-    matches!(
-        message.command,
-        Irc::Response(
-            Response::RPL_LISTSTART | Response::RPL_LIST | Response::RPL_LISTEND,
-            _
-        )
-    )
+/// Named one by one because each has to be safe to let through: it changes
+/// something with a cap of its own, or nothing when it is about a channel we
+/// are not in. `listing` is whether we have asked for the channel list, which is
+/// as long as the network is large; unasked for, it is noise.
+fn is_state(command: &Irc, listing: bool) -> bool {
+    match command {
+        Irc::JOIN(..)
+        | Irc::PART(..)
+        | Irc::QUIT(..)
+        | Irc::NICK(..)
+        | Irc::KICK(..)
+        | Irc::AWAY(..)
+        | Irc::TOPIC(..)
+        | Irc::ChannelMODE(..)
+        | Irc::Response(
+            Response::RPL_WELCOME
+            | Response::RPL_ISUPPORT
+            | Response::RPL_NAMREPLY
+            | Response::RPL_ENDOFNAMES
+            | Response::RPL_TOPIC,
+            _,
+        ) => true,
+        Irc::Response(Response::RPL_LISTSTART | Response::RPL_LIST | Response::RPL_LISTEND, _) => {
+            listing
+        }
+        Irc::Raw(command, _) => command.eq_ignore_ascii_case("MODE"),
+        _ => false,
+    }
+}
+
+/// The server's words for turning a nick down, if that is what this is.
+///
+/// 432 and 433 arrive as raw numerics on purpose; see the note in
+/// `vendor/irc-proto/src/irc.rs`. 437 is also said about channels, which is not
+/// this.
+pub(crate) fn refused_nick(command: &Irc) -> Option<String> {
+    let args = match command {
+        Irc::Raw(code, args) if code == "432" || code == "433" => args,
+        Irc::Response(Response::ERR_NICKCOLLISION, args) => args,
+        Irc::Response(Response::ERR_UNAVAILRESOURCE, args)
+            if !args.get(1).is_some_and(|name| is_channel_name(name)) =>
+        {
+            args
+        }
+        _ => return None,
+    };
+    let nick = args.get(1).map_or("", String::as_str);
+    let why = args
+        .last()
+        .map(|why| format::strip(why))
+        .unwrap_or_default();
+    Some(format!("{nick}: {}.", why.trim_end_matches('.')))
+}
+
+/// The nick to ask for after `tried` alternatives have been turned down.
+pub(crate) fn alternative_nick(config: &ServerConfig, tried: usize) -> Option<String> {
+    config.alt_nicks.get(tried).cloned()
+}
+
+/// The longest channel name an invitation may carry. Servers allow 50 or 64;
+/// this only stops one that would fill the screen.
+const MAX_INVITE_NAME: usize = 200;
+
+fn is_channel_name(name: &str) -> bool {
+    name.starts_with(['#', '&', '+', '!'])
 }
 
 /// True for numerics that represent an error worth surfacing.
@@ -2338,11 +2915,12 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::api::types::ProxyConfig;
 
     #[test]
     fn outgoing_messages_cannot_inject_commands() {
         // The classic injection: a newline followed by a command.
-        let lines = sanitize_outgoing("hello\r\nQUIT :owned");
+        let lines = sanitize_outgoing("hello\r\nQUIT :owned", MAX_MESSAGE_BYTES);
         assert_eq!(lines, vec!["hello", "QUIT :owned"]);
         // Both are sent as message *content*, never as raw protocol, because
         // each becomes the parameter of its own PRIVMSG.
@@ -2351,29 +2929,32 @@ mod tests {
 
     #[test]
     fn outgoing_messages_are_chunked_to_fit_a_line() {
-        let lines = sanitize_outgoing(&"x".repeat(1000));
+        let lines = sanitize_outgoing(&"x".repeat(1000), MAX_MESSAGE_BYTES);
         assert_eq!(lines.len(), 3);
-        assert!(lines.iter().all(|l| l.chars().count() <= MAX_MESSAGE_CHARS));
+        assert!(lines.iter().all(|l| l.len() <= MAX_MESSAGE_BYTES));
         assert_eq!(lines.concat().chars().count(), 1000, "no content lost");
     }
 
     #[test]
     fn blank_lines_are_dropped() {
-        assert!(sanitize_outgoing("   \n\n  ").is_empty());
-        assert_eq!(sanitize_outgoing("a\n\nb"), vec!["a", "b"]);
+        assert!(sanitize_outgoing("   \n\n  ", MAX_MESSAGE_BYTES).is_empty());
+        assert_eq!(
+            sanitize_outgoing("a\n\nb", MAX_MESSAGE_BYTES),
+            vec!["a", "b"]
+        );
     }
 
     #[test]
     fn formatting_codes_survive_outgoing_sanitisation() {
         // Users may deliberately send bold; only control characters that would
         // break framing are removed.
-        let lines = sanitize_outgoing("\u{02}bold\u{02}");
+        let lines = sanitize_outgoing("\u{02}bold\u{02}", MAX_MESSAGE_BYTES);
         assert_eq!(lines, vec!["\u{02}bold\u{02}"]);
     }
 
     #[test]
     fn multibyte_messages_split_on_character_boundaries() {
-        let lines = sanitize_outgoing(&"世".repeat(500));
+        let lines = sanitize_outgoing(&"世".repeat(500), MAX_MESSAGE_BYTES);
         assert!(lines.len() >= 2);
         // Reassembling must reproduce the original exactly.
         assert_eq!(lines.concat(), "世".repeat(500));
@@ -2572,6 +3153,255 @@ mod tests {
         );
     }
 
+    // ---------------------------------------------------------------------
+    // The way out.
+    //
+    // A listener stands in for the server and another for the proxy, and what
+    // is held is which of them gets a connection. Neither ever answers, so the
+    // dial stays open and nothing depends on timing.
+    // ---------------------------------------------------------------------
+
+    async fn listening() -> (tokio::net::TcpListener, u16) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    fn socks(port: u16) -> ProxyConfig {
+        ProxyConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            ..Default::default()
+        }
+    }
+
+    fn through(port: u16) -> ClientCommand {
+        ClientCommand::SetRoute(Route::Open {
+            proxy: Some(socks(port)),
+            file_proxy: None,
+        })
+    }
+
+    fn hold() -> ClientCommand {
+        ClientCommand::SetRoute(Route::Hold {
+            reason: "Tor is starting.".to_owned(),
+        })
+    }
+
+    async fn dialled(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        tokio::time::timeout(Duration::from_secs(10), listener.accept())
+            .await
+            .expect("should have been dialled")
+            .unwrap()
+            .0
+    }
+
+    /// Whether nothing dials `listener` for a while.
+    async fn left_alone(listener: &tokio::net::TcpListener) -> bool {
+        tokio::time::timeout(Duration::from_millis(1500), listener.accept())
+            .await
+            .is_err()
+    }
+
+    /// Whether the far end of `socket` goes away, whatever it says first.
+    async fn is_cut(mut socket: tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut bytes = [0u8; 1024];
+            while !matches!(socket.read(&mut bytes).await, Ok(0) | Err(_)) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    fn actor_for(
+        port: u16,
+        proxy: Option<ProxyConfig>,
+    ) -> (ConnectionHandle, mpsc::Receiver<IrcEvent>) {
+        spawn(ServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            nickname: "ddirc".to_owned(),
+            proxy,
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_new_proxy_ends_the_direct_connection_and_is_dialled_instead() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, _rx) = actor_for(server_port, None);
+        let direct = dialled(&server).await;
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(is_cut(direct).await, "the direct connection is still up");
+        assert!(left_alone(&server).await, "it went direct again");
+    }
+
+    #[tokio::test]
+    async fn the_same_route_again_changes_nothing() {
+        let (server, _) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let port = server.local_addr().unwrap().port();
+        let (handle, _rx) = actor_for(port, Some(socks(proxy_port)));
+        let _tunnel = dialled(&proxy).await;
+
+        handle.send(through(proxy_port)).await.unwrap();
+        assert!(left_alone(&proxy).await, "it reconnected for nothing");
+    }
+
+    #[tokio::test]
+    async fn a_held_connection_closes_and_dials_nothing_until_given_a_route() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = actor_for(server_port, None);
+        let direct = dialled(&server).await;
+
+        handle.send(hold()).await.unwrap();
+        assert_eq!(wait_for_giving_up(&mut rx).await, "Tor is starting.");
+        assert!(is_cut(direct).await);
+
+        // The retry button is not permission to go round the proxy.
+        handle.send(ClientCommand::Reconnect).await.unwrap();
+        assert!(left_alone(&server).await, "held, and it dialled");
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(left_alone(&server).await);
+    }
+
+    #[tokio::test]
+    async fn a_new_route_revives_a_connection_that_had_given_up() {
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = failing_actor();
+        wait_for_giving_up(&mut rx).await;
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+    }
+
+    #[tokio::test]
+    async fn an_onion_address_without_a_proxy_is_held_and_not_ended() {
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = spawn(ServerConfig {
+            host: "abcdefghij234567.onion".to_owned(),
+            port: 6697,
+            nickname: "ddirc".to_owned(),
+            proxy: Some(socks(proxy_port)),
+            ..Default::default()
+        });
+        let _tunnel = dialled(&proxy).await;
+        handle
+            .send(ClientCommand::SetRoute(Route::Open {
+                proxy: None,
+                file_proxy: None,
+            }))
+            .await
+            .unwrap();
+        wait_for_giving_up(&mut rx).await;
+        handle.send(through(proxy_port)).await.unwrap();
+        let _again = dialled(&proxy).await;
+    }
+
+    #[tokio::test]
+    async fn a_message_typed_while_offline_is_reported_and_not_swallowed() {
+        let (handle, mut rx) = failing_actor();
+        wait_for_backoff(&mut rx).await;
+        handle
+            .send(ClientCommand::SendMessage {
+                target: "#somewhere".to_owned(),
+                text: "anyone there?".to_owned(),
+            })
+            .await
+            .unwrap();
+        let said = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = rx.recv().await {
+                if let IrcEvent::Error { message, .. } = event {
+                    if message.contains("not sent") {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .await;
+        assert_eq!(said, Ok(true));
+    }
+
+    /// One address that never answers must not keep a working one waiting. It did:
+    /// for longer than `DIAL_TIMEOUT` on Android, so the server was never reached.
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_does_not_hold_up_the_next() {
+        use irc::client::dial::first;
+        use std::io::{Error, ErrorKind};
+        // Which attempt, how long it takes, and whether it works.
+        async fn attempt(n: u8, millis: u64, works: bool) -> std::io::Result<u8> {
+            sleep(Duration::from_millis(millis)).await;
+            works
+                .then_some(n)
+                .ok_or_else(|| Error::new(ErrorKind::ConnectionRefused, n.to_string()))
+        }
+        let started = tokio::time::Instant::now();
+        let dead = 1_000_000;
+
+        let got = first([attempt(1, dead, false), attempt(2, 50, true)]).await;
+        assert_eq!(got.expect("the second works"), 2);
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // A first that is merely slow still has its chance once others are out.
+        let got = first([attempt(1, 900, true), attempt(2, dead, false)]).await;
+        assert_eq!(got.expect("the first works"), 1);
+
+        // Refused at once is not waited for, and the first refusal is the one told.
+        let started = tokio::time::Instant::now();
+        let got = first([attempt(1, 0, false), attempt(2, 0, false)]).await;
+        assert_eq!(got.expect_err("neither works").to_string(), "1");
+        assert!(started.elapsed() < Duration::from_millis(50));
+
+        let none = Vec::<std::future::Ready<std::io::Result<()>>>::new();
+        assert!(first(none).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn disconnect_is_heard_while_still_dialling() {
+        let (server, server_port) = listening().await;
+        let (handle, mut rx) = actor_for(server_port, None);
+        let dialling = dialled(&server).await;
+        handle
+            .send(ClientCommand::Disconnect { reason: None })
+            .await
+            .unwrap();
+        assert!(is_cut(dialling).await);
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await;
+        assert!(closed.is_ok(), "the actor should have ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_accepts_and_says_nothing_is_not_waited_for_for_ever() {
+        let (server, server_port) = listening().await;
+        let (_handle, mut rx) = actor_for(server_port, None);
+        let _held_open = server.accept().await.unwrap();
+        let said = tokio::time::timeout(DIAL_TIMEOUT * 3, async {
+            while let Some(event) = rx.recv().await {
+                if let IrcEvent::Status {
+                    status: ConnectionStatus::Reconnecting { .. },
+                    detail,
+                } = event
+                {
+                    return detail.unwrap_or_default();
+                }
+            }
+            String::new()
+        })
+        .await
+        .expect("the dial should have a deadline");
+        assert!(said.contains("did not answer"), "{said}");
+    }
+
     #[tokio::test]
     async fn disconnect_still_ends_the_wait() {
         // The loop added around the select must not trap the actor in it.
@@ -2636,14 +3466,7 @@ mod tests {
     fn feed(actor: &mut Actor, outgoing: &mut VecDeque<Message>, raw: &str) {
         let message: Message = raw.parse().expect("transcript line should parse");
         let mut registered = true;
-        let mut backoff = Backoff::default();
-        actor.handle(
-            &message,
-            &mut registered,
-            &AuthOutcome::Anonymous,
-            &mut backoff,
-            outgoing,
-        );
+        actor.handle(&message, &mut registered, &AuthOutcome::Anonymous, outgoing);
     }
 
     fn drain(rx: &mut mpsc::Receiver<IrcEvent>) -> Vec<IrcEvent> {
@@ -2831,6 +3654,100 @@ mod tests {
             )),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn a_configured_channel_is_joined_with_its_password() {
+        let (tx, _rx) = mpsc::channel(256);
+        let config = ServerConfig {
+            nickname: "ddirc".to_owned(),
+            channels: vec!["#Secret".to_owned(), "#open".to_owned()],
+            channel_keys: HashMap::from([(
+                "#secret".to_owned(),
+                Zeroizing::new("letmein".to_owned()),
+            )]),
+            ..Default::default()
+        };
+        assert!(!format!("{config:?}").contains("letmein"));
+        let mut actor = Actor::new(config, tx);
+        let mut outgoing = VecDeque::new();
+        feed(&mut actor, &mut outgoing, ":srv 001 ddirc :Welcome");
+        let joins: Vec<_> = outgoing
+            .into_iter()
+            .filter_map(|m| match m.command {
+                Irc::JOIN(channel, key, _) => Some((channel, key)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                ("#Secret".to_owned(), Some("letmein".to_owned())),
+                ("#open".to_owned(), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_invitation_is_passed_on_and_not_followed() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        feed(&mut actor, &mut outgoing, ":alice!u@h INVITE ddirc #secret");
+        assert!(matches!(
+            drain(&mut rx).as_slice(),
+            [IrcEvent::Invited { channel, by }] if channel == "#secret" && by == "alice"
+        ));
+        assert!(outgoing.is_empty());
+
+        // About somebody else, not a channel, and two channels in one.
+        for line in [
+            ":alice!u@h INVITE bob #secret",
+            ":alice!u@h INVITE ddirc bob",
+            ":alice!u@h INVITE ddirc #a,#b",
+            // Reads as something other than what it is.
+            ":alice!u@h INVITE ddirc #\u{202e}terces",
+            ":alice!u@h INVITE ddirc #sec\u{200b}ret",
+            ":ali\u{2066}ce!u@h INVITE ddirc #secret",
+        ] {
+            feed(&mut actor, &mut outgoing, line);
+            assert!(drain(&mut rx).is_empty(), "{line}");
+        }
+    }
+
+    fn asked_for_nicks(outgoing: &mut VecDeque<Message>) -> Vec<String> {
+        outgoing
+            .drain(..)
+            .filter_map(|m| match m.command {
+                Irc::NICK(nick) => Some(nick),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_nick_we_wanted_is_taken_back_when_it_is_free() {
+        for freed in [":DDirc!u@h QUIT :Ping timeout", ":ddirc!u@h NICK other"] {
+            let (mut actor, _rx, mut outgoing) = actor(&[]);
+            actor.nicks_tried = 1;
+            feed(&mut actor, &mut outgoing, ":srv 001 ddirc_ :Welcome");
+            feed(&mut actor, &mut outgoing, ":alice!u@h QUIT :bye");
+            assert!(asked_for_nicks(&mut outgoing).is_empty());
+            feed(&mut actor, &mut outgoing, freed);
+            assert_eq!(asked_for_nicks(&mut outgoing), ["ddirc"], "{freed}");
+            // Once.
+            feed(&mut actor, &mut outgoing, freed);
+            assert!(asked_for_nicks(&mut outgoing).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_nick_chosen_since_is_kept() {
+        let (mut actor, _rx, mut outgoing) = actor(&[]);
+        actor.nicks_tried = 1;
+        feed(&mut actor, &mut outgoing, ":srv 001 ddirc_ :Welcome");
+        actor.queue(&mut outgoing, ClientCommand::SetNick("newname".to_owned()));
+        outgoing.clear();
+        feed(&mut actor, &mut outgoing, ":ddirc!u@h QUIT :bye");
+        assert!(asked_for_nicks(&mut outgoing).is_empty());
     }
 
     #[test]
@@ -3360,6 +4277,374 @@ mod tests {
         let newest = u64::try_from(total).unwrap();
         let oldest_kept = newest - u64::try_from(MAX_PENDING_OFFERS).unwrap() + 1;
         assert_eq!(kept, (oldest_kept..=newest).collect::<Vec<_>>());
+    }
+
+    /// Everything a codec makes of some bytes from the wire.
+    fn decoded(bytes: &[u8]) -> Vec<Message> {
+        use irc::proto::IrcCodec;
+        use tokio_util::bytes::BytesMut;
+        use tokio_util::codec::Decoder;
+        let mut codec = IrcCodec::new("utf-8").unwrap();
+        let mut buffer = BytesMut::from(bytes);
+        std::iter::from_fn(|| {
+            codec
+                .decode(&mut buffer)
+                .expect("must not end the connection")
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_message_in_another_encoding_does_not_end_the_connection() {
+        let messages = decoded(b":a!b@c PRIVMSG #test :caf\xe9\r\nPING :x\r\n");
+        assert_eq!(messages.len(), 2);
+        assert!(
+            matches!(&messages[0].command, Irc::PRIVMSG(_, text) if text == "caf\u{fffd}"),
+            "{:?}",
+            messages[0]
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_message_is_passed_over() {
+        let messages = decoded(b":srv :nonsense\r\nPING :x\r\n");
+        assert!(matches!(&messages[..], [ping] if matches!(ping.command, Irc::PING(..))));
+    }
+
+    #[test]
+    fn a_refused_nick_is_left_for_us_to_deal_with() {
+        for code in ["432", "433"] {
+            let message = &decoded(format!(":s {code} me taken :In use.\r\n").as_bytes())[0];
+            assert!(matches!(&message.command, Irc::Raw(c, _) if c == code));
+            assert_eq!(
+                refused_nick(&message.command).as_deref(),
+                Some("taken: In use.")
+            );
+        }
+        // Said about a channel, 437 is no business of the nick's.
+        let message = &decoded(b":s 437 me #chan :Unavailable\r\n")[0];
+        assert_eq!(refused_nick(&message.command), None);
+    }
+
+    #[test]
+    fn a_long_message_fits_the_line_the_server_will_pass_on() {
+        let (mut actor, _rx, mut outgoing) = actor(&[]);
+        let target = "#".to_owned() + &"c".repeat(49);
+        for text in ["سلام ".repeat(200), "世".repeat(500), "a".repeat(900)] {
+            for is_action in [false, true] {
+                outgoing.clear();
+                let command = if is_action {
+                    ClientCommand::SendAction {
+                        target: target.clone(),
+                        text: text.clone(),
+                    }
+                } else {
+                    ClientCommand::SendMessage {
+                        target: target.clone(),
+                        text: text.clone(),
+                    }
+                };
+                actor.queue(&mut outgoing, command);
+                let mut whole = String::new();
+                for message in &outgoing {
+                    let relayed = format!(":ddirc!{}@{} {message}", "u".repeat(10), "h".repeat(63));
+                    assert!(relayed.len() <= MAX_LINE, "{} bytes", relayed.len());
+                    let Irc::PRIVMSG(_, body) = &message.command else {
+                        panic!("{message:?}");
+                    };
+                    whole += body.trim_matches('\u{01}').trim_start_matches("ACTION ");
+                }
+                assert_eq!(whole.trim_end(), text.trim_end(), "nothing is lost");
+            }
+        }
+    }
+
+    /// The channels a reconnect would ask for, with their keys.
+    fn rejoined(actor: &mut Actor) -> Vec<(String, Option<String>)> {
+        let mut outgoing = VecDeque::new();
+        actor.after_connection(&mut outgoing, &mut Backoff::default());
+        actor.session = Session::new("ddirc");
+        actor.on_registered(&AuthOutcome::Anonymous, &mut outgoing);
+        outgoing
+            .into_iter()
+            .filter_map(|m| match m.command {
+                Irc::JOIN(channel, key, _) => Some((channel, key)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reconnect_returns_to_the_channels_it_was_really_in() {
+        let (mut actor, _rx, mut outgoing) = actor(&["#saved", "#left", "#kicked"]);
+        for channel in ["#saved", "#left", "#kicked"] {
+            feed(
+                &mut actor,
+                &mut outgoing,
+                &format!(":ddirc!u@h JOIN {channel}"),
+            );
+        }
+        actor.queue(
+            &mut outgoing,
+            ClientCommand::Join {
+                channel: "#Secret".to_owned(),
+                key: Some("hunter2".to_owned()),
+            },
+        );
+        // Asked for, and refused: not somewhere to come back to.
+        actor.queue(
+            &mut outgoing,
+            ClientCommand::Join {
+                channel: "#never".to_owned(),
+                key: None,
+            },
+        );
+        feed(&mut actor, &mut outgoing, ":ddirc!u@h JOIN #secret");
+        feed(&mut actor, &mut outgoing, ":ddirc!u@h PART #left");
+        feed(&mut actor, &mut outgoing, ":op!u@h KICK #kicked ddirc :out");
+
+        assert_eq!(
+            rejoined(&mut actor),
+            vec![
+                ("#saved".to_owned(), None),
+                ("#secret".to_owned(), Some("hunter2".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_not_reached_yet_is_still_asked_for() {
+        let (mut actor, _rx, _) = actor(&["#saved"]);
+        assert_eq!(rejoined(&mut actor), vec![("#saved".to_owned(), None)]);
+    }
+
+    #[test]
+    fn a_connection_that_did_not_last_is_not_forgiven() {
+        let (mut actor, _rx, mut outgoing) = actor(&[]);
+        let mut backoff = Backoff::default();
+        backoff.next_delay();
+        feed(&mut actor, &mut outgoing, ":srv 001 ddirc :Welcome");
+        actor.after_connection(&mut outgoing, &mut backoff);
+        assert_eq!(backoff.attempt(), 1, "welcomed and dropped");
+
+        actor.welcomed = Instant::now().checked_sub(STABLE_AFTER);
+        actor.after_connection(&mut outgoing, &mut backoff);
+        assert_eq!(backoff.attempt(), 0);
+    }
+
+    #[test]
+    fn lines_that_never_left_are_reported() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        actor.queue(
+            &mut outgoing,
+            ClientCommand::SendMessage {
+                target: "#test".to_owned(),
+                text: "one\ntwo".to_owned(),
+            },
+        );
+        drain(&mut rx);
+        actor.after_connection(&mut outgoing, &mut Backoff::default());
+        assert!(drain(&mut rx).iter().any(
+            |e| matches!(e, IrcEvent::Error { message, .. } if message.contains("last 2 lines"))
+        ));
+        // Nothing waiting, nothing to say.
+        actor.after_connection(&mut outgoing, &mut Backoff::default());
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_channel_list_does_not_outlive_its_connection_or_a_refusal() {
+        for end in ["dropped", "263"] {
+            let (mut actor, mut rx, mut outgoing) = actor(&[]);
+            actor.queue(&mut outgoing, ClientCommand::ListChannels);
+            if end == "263" {
+                feed(&mut actor, &mut outgoing, ":srv 263 ddirc LIST :Try later");
+            } else {
+                actor.after_connection(&mut outgoing, &mut Backoff::default());
+            }
+            assert!(
+                drain(&mut rx)
+                    .iter()
+                    .any(|e| matches!(e, IrcEvent::ChannelList { done: true, .. })),
+                "{end}"
+            );
+            outgoing.clear();
+            actor.queue(&mut outgoing, ClientCommand::ListChannels);
+            assert_eq!(outgoing.len(), 1, "it can be asked for again");
+        }
+    }
+
+    #[test]
+    fn who_is_where_is_not_a_flood_and_all_else_can_be() {
+        let state = |raw: &str| is_state(&raw.parse::<Message>().unwrap().command, false);
+        for line in [
+            ":a!b@c QUIT :*.net *.split",
+            ":a!b@c JOIN #x",
+            ":a!b@c PART #x",
+            ":a!b@c NICK d",
+            ":a!b@c KICK #x d",
+            ":a!b@c MODE #x +o d",
+            ":srv 353 me = #x :a b",
+        ] {
+            assert!(state(line), "{line}");
+        }
+        for line in [
+            ":a!b@c PRIVMSG #x :hi",
+            ":a!b@c NOTICE #x :hi",
+            ":srv 404 me #x :Cannot send to channel",
+            ":srv 319 me bob :#a #b #c",
+            ":srv 322 me #a 1 :t",
+            ":srv 999 me :whatever",
+        ] {
+            assert!(!state(line), "{line}");
+        }
+        let list = ":srv 322 me #a 1 :t".parse::<Message>().unwrap();
+        assert!(is_state(&list.command, true), "asked for");
+    }
+
+    #[test]
+    fn a_topic_for_a_channel_we_are_not_in_is_nothing() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        // Each would otherwise open a conversation, without limit.
+        feed(&mut actor, &mut outgoing, ":a!b@c TOPIC #elsewhere :hello");
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 332 ddirc #elsewhere :hello",
+        );
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_whois_answer_has_an_end() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        actor.queue(
+            &mut outgoing,
+            ClientCommand::Whois {
+                nick: "bob".to_owned(),
+            },
+        );
+        for n in 0..1000 {
+            feed(
+                &mut actor,
+                &mut outgoing,
+                &format!(":srv 319 ddirc bob :#a{n} #b{n}"),
+            );
+        }
+        feed(&mut actor, &mut outgoing, ":srv 318 ddirc bob :End");
+        let channels = drain(&mut rx).into_iter().find_map(|e| match e {
+            IrcEvent::Whois(whois) => Some(whois.channels.len()),
+            _ => None,
+        });
+        assert_eq!(channels, Some(MAX_REMEMBERED_CHANNELS));
+    }
+
+    #[test]
+    fn a_roster_the_ui_missed_part_of_is_sent_again() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let (mut actor, _, mut outgoing) = actor(&[]);
+        actor.events = tx;
+        joined_channel(&mut actor, &mut outgoing);
+        for n in 0..20 {
+            feed(&mut actor, &mut outgoing, &format!(":n{n}!u@h JOIN #test"));
+        }
+        // Still full: nothing can be said yet, and the count is kept.
+        actor.report_drops();
+        drain(&mut rx);
+        actor.report_drops();
+        let events = drain(&mut rx);
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, IrcEvent::MessagesDropped { count, .. } if *count > 0)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IrcEvent::MemberList { members, .. } if members.len() > 20
+        )));
+    }
+
+    #[test]
+    fn the_word_action_is_only_a_word() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":a!b@c PRIVMSG #x :ACTION stations",
+        );
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":a!b@c PRIVMSG #x :\u{01}ACTION waves\u{01}",
+        );
+        let said: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter_map(|e| match e {
+                IrcEvent::Message(m) => Some((m.is_action, m.spans[0].text.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            said,
+            vec![
+                (false, "ACTION stations".to_owned()),
+                (true, "waves".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn small_things_arrive_whole() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        // Our own name changes with no channel to show it in.
+        feed(&mut actor, &mut outgoing, ":ddirc!u@h NICK other");
+        assert!(drain(&mut rx).iter().any(
+            |e| matches!(e, IrcEvent::NickChanged { is_self: true, new, .. } if new == "other")
+        ));
+        feed(&mut actor, &mut outgoing, ":other!u@h NICK ddirc");
+
+        joined_channel(&mut actor, &mut outgoing);
+        drain(&mut rx);
+        // A message to the operators belongs in the channel, and a name in bold
+        // is still a name.
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":a!b@c PRIVMSG @#test :dd\u{02}irc\u{02}: hi",
+        );
+        // Which channel would not have us.
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 473 ddirc #shut :Cannot join channel (+i)",
+        );
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 475 ddirc #locked :Cannot join channel (+k)",
+        );
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 422 ddirc :MOTD File is missing",
+        );
+        let events = drain(&mut rx);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            IrcEvent::Message(m) if m.is_mention && m.target.name() == "#test"
+        )));
+        let errors: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                IrcEvent::Error { message, .. } => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            errors,
+            vec![
+                "#shut: Cannot join channel (+i)",
+                "#locked: This channel needs its password: /join #channel password",
+            ]
+        );
     }
 
     #[test]
@@ -4226,20 +5511,6 @@ mod tests {
             drain(&mut rx).is_empty(),
             "a directory nobody asked for is not news"
         );
-    }
-
-    /// The flood limiter's one exemption, and its exact shape: these three
-    /// numerics, and only while a request is outstanding.
-    #[test]
-    fn only_list_replies_are_exempt_from_flood_protection() {
-        let parse = |raw: &str| raw.parse::<Message>().expect("should parse");
-
-        assert!(is_list_reply(&parse(":s 321 me Channel :Users  Name")));
-        assert!(is_list_reply(&parse(":s 322 me #a 1 :t")));
-        assert!(is_list_reply(&parse(":s 323 me :End of /LIST")));
-
-        assert!(!is_list_reply(&parse(":a!u@h PRIVMSG #a :hello")));
-        assert!(!is_list_reply(&parse(":s 353 me = #a :alice")));
     }
 
     /// The header restarts the collection, so a stray answer cannot leave the

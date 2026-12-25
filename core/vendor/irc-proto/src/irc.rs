@@ -4,7 +4,9 @@ use tokio_util::codec::{Decoder, Encoder};
 
 use crate::error;
 use crate::line::LineCodec;
+use crate::command::Command;
 use crate::message::Message;
+use crate::response::Response;
 
 /// An IRC codec built around an inner codec.
 pub struct IrcCodec {
@@ -33,14 +35,37 @@ impl IrcCodec {
     }
 }
 
+/// Hand over "that nick is taken" and "that nick is not allowed" as numerics the
+/// `irc` crate does not recognise.
+///
+/// It answers both by itself, whatever they were about: with the next of its
+/// alternative nicks, or, when it has none left, by ending the connection. So
+/// asking for a nick somebody has renamed you to something you did not ask for,
+/// or disconnected you. Whoever uses the crate sees them either way.
+fn leave_nicks_to_the_caller(mut message: Message) -> Message {
+    if let Command::Response(
+        response @ (Response::ERR_NICKNAMEINUSE | Response::ERR_ERRONEOUSNICKNAME),
+        args,
+    ) = message.command
+    {
+        message.command = Command::Raw((response as u16).to_string(), args);
+    }
+    message
+}
+
 impl Decoder for IrcCodec {
     type Item = Message;
     type Error = error::ProtocolError;
 
     fn decode(&mut self, src: &mut BytesMut) -> error::Result<Option<Message>> {
-        self.inner
-            .decode(src)
-            .and_then(|res| res.map_or(Ok(None), |msg| msg.parse::<Message>().map(Some)))
+        // A line that is not a message is passed over. An error here ends the
+        // connection, which is out of proportion to one malformed line.
+        while let Some(line) = self.inner.decode(src)? {
+            if let Ok(message) = line.parse::<Message>() {
+                return Ok(Some(leave_nicks_to_the_caller(message)));
+            }
+        }
+        Ok(None)
     }
 }
 

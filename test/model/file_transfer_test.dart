@@ -532,7 +532,7 @@ void main() {
       FileTransfer transfer, {
       VoidCallback? onAccept,
       VoidCallback? onCancel,
-      VoidCallback? onReveal,
+      ValueChanged<Offset>? onReveal,
       String? blocked,
       bool showSender = false,
       double width = 800,
@@ -680,7 +680,7 @@ void main() {
       tester,
     ) async {
       final transfer = offer()..begin();
-      await tester.pumpWidget(host(transfer, onReveal: () {}));
+      await tester.pumpWidget(host(transfer, onReveal: (_) {}));
       transfer.finish(path: r'C:\Users\me\Downloads\ddIRC\report.pdf');
       await tester.pumpAndSettle();
 
@@ -697,13 +697,38 @@ void main() {
       final transfer = offer()
         ..begin()
         ..finish(path: '/home/me/Downloads/ddIRC/report.pdf');
-      await tester.pumpWidget(host(transfer, onReveal: () => shown++));
+      await tester.pumpWidget(host(transfer, onReveal: (_) => shown++));
 
       await tester.tap(button('Show report.pdf in its folder'));
       expect(shown, 1);
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets(
+      'on Android it can be opened or shared, asked from the button itself',
+      (tester) async {
+        Offset? at;
+        final transfer = offer()
+          ..begin()
+          ..finish(path: '/data/user/0/dev.ddirc/files/received/report.pdf');
+        await tester.pumpWidget(host(transfer, onReveal: (p) => at = p));
+
+        final share = button('Open or share report.pdf');
+        await tester.tap(share);
+        expect(at, tester.getCenter(share));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    test('an app to install is never offered to be opened', () {
+      for (final name in ['a.apk', 'A.APK', 'a.pdf.apk', 'a.apk ', 'a.xapk']) {
+        expect(mayOfferToOpen(name), isFalse, reason: name);
+      }
+      for (final name in ['a.pdf', 'apk', 'a.apk.txt', 'photo.jpg']) {
+        expect(mayOfferToOpen(name), isTrue, reason: name);
+      }
     });
 
-    testWidgets('and on a phone, where there is none, it is simply the file', (
+    testWidgets('and where neither can be done, it is simply the file', (
       tester,
     ) async {
       final transfer = offer()
@@ -772,7 +797,7 @@ void main() {
             )
             ..transferred = BigInt.from(2048)
             ..finish();
-      await tester.pumpWidget(host(transfer, onReveal: () {}));
+      await tester.pumpWidget(host(transfer, onReveal: (_) {}));
 
       expect(find.text('2 KB · Sent'), findsOneWidget);
       expect(find.byIcon(Icons.image_outlined), findsOneWidget);
@@ -1492,7 +1517,7 @@ void main() {
       },
     );
 
-    test('nothing is created until something is saved', () async {
+    test('nothing is created until something is saved', () {
       expect(
         Directory('${downloads.path}${Platform.pathSeparator}ddIRC')
             .existsSync(),

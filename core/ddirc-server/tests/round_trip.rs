@@ -10,6 +10,16 @@
 //! of it existing, and it means the client's connection path is now exercised
 //! by `cargo test` on a machine with no Docker and no network.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -215,6 +225,88 @@ async fn two_clients_can_hold_a_conversation() {
     let _ = alice.send(ClientCommand::Disconnect { reason: None }).await;
     let _ = bob.send(ClientCommand::Disconnect { reason: None }).await;
     server.stop().await;
+}
+
+/// Asking for a nick somebody has is answered with "no" and nothing more. It
+/// used to rename you to an alternative you had not asked for, or, with none
+/// left, end the connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn asking_for_a_taken_nick_changes_nothing() {
+    let (server, _dir) = start("taken").await;
+    let (alice, _alice_rx) = connect(&server, "alice").await;
+    let mut config = config(&server, "bob", true);
+    config.alt_nicks = vec!["bob_".to_owned()];
+    let (bob, mut bob_rx) = actor::spawn(config);
+    wait_for(&mut bob_rx, |event| {
+        matches!(event, IrcEvent::Registered { .. }).then_some(())
+    })
+    .await;
+    join(&bob, &mut bob_rx, "#room").await;
+
+    // Twice, because it was the second that ran out of alternatives.
+    for _ in 0..2 {
+        bob.send(ClientCommand::SetNick("alice".to_owned()))
+            .await
+            .unwrap();
+        wait_for(&mut bob_rx, |event| match event {
+            IrcEvent::Error { message, .. } if message.contains("alice") => Some(()),
+            IrcEvent::NickChanged { new, .. } => panic!("renamed to {new}"),
+            IrcEvent::Status { status, .. } => panic!("dropped: {status:?}"),
+            _ => None,
+        })
+        .await;
+    }
+
+    let _ = alice.send(ClientCommand::Disconnect { reason: None }).await;
+    let _ = bob.send(ClientCommand::Disconnect { reason: None }).await;
+    server.stop().await;
+}
+
+/// On the way in there is nobody to ask, so there the alternatives are used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn registering_with_a_taken_nick_uses_an_alternative() {
+    let (server, _dir) = start("alternative").await;
+    let (_alice, _alice_rx) = connect(&server, "alice").await;
+    let (_bob, _bob_rx) = connect(&server, "bob").await;
+    let mut config = config(&server, "alice", true);
+    config.alt_nicks = vec!["bob".to_owned(), "carol".to_owned()];
+
+    let report = ddirc_core::conn::probe::probe(config.clone())
+        .await
+        .unwrap();
+    assert_eq!(report.nickname, "carol");
+
+    let (_handle, mut rx) = actor::spawn(config);
+    let nick = wait_for(&mut rx, |event| match event {
+        IrcEvent::Registered { nick, .. } => Some(nick.clone()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(nick, "carol");
+    server.stop().await;
+}
+
+/// Switching the server off is not a request its clients have to agree to. It
+/// waited for each of them to leave by itself, and the app waited with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_disconnects_whoever_is_still_there() {
+    let (server, _dir) = start("stop").await;
+    let (_alice, mut alice_rx) = connect(&server, "alice").await;
+
+    tokio::time::timeout(Duration::from_secs(5), server.stop())
+        .await
+        .expect("still waiting for a client to leave");
+    wait_for(&mut alice_rx, |event| {
+        matches!(
+            event,
+            IrcEvent::Status {
+                status: ConnectionStatus::Reconnecting { .. },
+                ..
+            }
+        )
+        .then_some(())
+    })
+    .await;
 }
 
 /// The anchor has to outlive a restart, or the app would have to be told to

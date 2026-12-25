@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a release APK for what R8 must not have done to it.
+# Checks a release APK for its engine, and for what R8 must not have done to it.
 #
 # Some code is reached by name rather than by a call the compiler can see - the
 # shared_preferences plugin is called from Dart through JNI, which looks each
@@ -9,7 +9,8 @@
 # phone, not at build time. android/app/proguard-rules.pro keeps what has to
 # keep its name; this proves it did.
 #
-# Two things are checked in the finished APK:
+# Three things are checked in the finished APK:
+#   - the Rust engine is there for every ABI the app was built for;
 #   - the Kotlin classes the JNI bindings name are all there under their names;
 #   - the plugin's getAll has exactly the descriptor the Dart side asks for. That
 #     descriptor is read from the locked plugin's own bindings
@@ -50,6 +51,23 @@ done
 
 failed=0
 
+# The engine itself, once per ABI the app is built for (each has a libapp.so).
+# A failed link was once reported to the build as a success, and the APK that came
+# out was signed, installed and opened on "ddIRC could not start".
+libs=$(unzip -Z1 "$apk" 'lib/*' || true)
+abis=$(printf '%s\n' "$libs" | sed -n 's#^lib/\([^/]*\)/libapp\.so$#\1#p')
+if [ -z "$abis" ]; then
+  echo "FAIL: no lib/<abi>/libapp.so in the APK, so this is not a release build of the app" >&2
+  failed=1
+fi
+for abi in $abis; do
+  if ! printf '%s\n' "$libs" | grep -Fxq "lib/$abi/libddirc_bridge.so"; then
+    echo "FAIL: the Rust engine is missing for $abi (no lib/$abi/libddirc_bridge.so); look for a linker error in the build output" >&2
+    failed=1
+  fi
+done
+r8_failed=0
+
 # Looked up by name: Class.forName in the bindings, and the descriptors.
 for class in \
   io/flutter/plugins/sharedpreferences/SharedPreferencesApiRegistrar \
@@ -61,7 +79,7 @@ for class in \
   'kotlin/Result$Failure'; do
   if ! grep -qF "Class descriptor  : 'L${class};'" "$work/dump.txt"; then
     echo "FAIL: class ${class//\//.} is not in the APK under its own name" >&2
-    failed=1
+    r8_failed=1
   fi
 done
 
@@ -87,7 +105,7 @@ if [ -z "$bindings" ]; then
 fi
 if [ -z "$bindings" ] || [ ! -f "$bindings" ]; then
   echo "FAIL: cannot find the shared_preferences_android bindings (looked for: ${bindings:-none}); run 'flutter pub get', or set SHARED_PREFERENCES_JNI_BINDINGS" >&2
-  failed=1
+  r8_failed=1
 else
   # `..._id_getAll = SharedPreferencesApiRegistrar._class.instanceMethodId(` then
   # the name, then the descriptor: three lines. The async registrar is a
@@ -105,16 +123,17 @@ AWK
   have=$(awk -f "$work/getall.awk" "$work/dump.txt" || true)
   if [ -z "$want" ]; then
     echo "FAIL: could not read the getAll descriptor from $bindings; the bindings changed shape and this check has to be updated" >&2
-    failed=1
+    r8_failed=1
   elif ! printf '%s\n' "$have" | grep -Fxq -- "$want"; then
     echo "FAIL: SharedPreferencesApiRegistrar.getAll in the APK does not have the descriptor the Dart bindings look up" >&2
     echo "  the bindings ask for: $want" >&2
     echo "  the APK has:          ${have:-no getAll at all}" >&2
-    failed=1
+    r8_failed=1
   fi
 fi
 
-if [ "$failed" -ne 0 ]; then
+if [ "$r8_failed" -ne 0 ]; then
+  failed=1
   cat >&2 <<'EOF'
 
 A release built like this cannot read its own preferences: it starts with no
@@ -123,6 +142,6 @@ first-run screen showing. R8 has renamed or removed a class the shared_preferenc
 plugin is looked up by. See android/app/proguard-rules.pro: the classes a
 JNI-bound binding names have to be kept.
 EOF
-  exit 1
 fi
-echo "ok: the classes and descriptors the preferences plugin is looked up by are intact"
+[ "$failed" -eq 0 ] || exit 1
+echo "ok: the engine is in the APK for every ABI, and the classes and descriptors the preferences plugin is looked up by are intact"

@@ -145,7 +145,13 @@ fn prepare_dir(dir: &Path) -> Result<(), IdentityError> {
         }
     }
 
-    #[cfg_attr(not(unix), allow(unused_variables))]
+    #[cfg_attr(
+        not(unix),
+        allow(
+            unused_variables,
+            reason = "only the permission check on unix reads it"
+        )
+    )]
     let existed = dir.exists();
     fs::create_dir_all(dir).map_err(to_io)?;
 
@@ -170,7 +176,12 @@ fn prepare_dir(dir: &Path) -> Result<(), IdentityError> {
             handle
                 .set_permissions(fs::Permissions::from_mode(0o700))
                 .map_err(to_io)?;
-        } else if meta.mode() & 0o022 != 0 {
+        } else if others_can_write(
+            meta.mode(),
+            meta.uid(),
+            meta.gid(),
+            cfg!(target_os = "android"),
+        ) {
             return Err(to_io(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "the directory can be written to by others, so they could replace \
@@ -180,6 +191,18 @@ fn prepare_dir(dir: &Path) -> Result<(), IdentityError> {
         }
     }
     Ok(())
+}
+
+/// Whether anyone but its owner can write to a directory with these permissions.
+///
+/// Android makes an app's own directory writable by its group, and the group it
+/// means is the app: each has one to itself, numbered like its user. Counting that
+/// as somebody else kept the server from ever starting there. Only on Android:
+/// elsewhere a group with the user's number may well have others in it.
+#[cfg(any(unix, test))]
+fn others_can_write(mode: u32, uid: u32, gid: u32, android: bool) -> bool {
+    let others = if android && gid == uid { 0o002 } else { 0o022 };
+    mode & others != 0
 }
 
 /// The user this process is running as.
@@ -375,11 +398,15 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
         if c == b'=' {
             break;
         }
-        let v = TABLE.iter().position(|&t| t == c)? as u32;
+        let v = u32::try_from(TABLE.iter().position(|&t| t == c)?).ok()?;
         acc = (acc << 6) | v;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "the low byte is the one wanted"
+            )]
             out.push((acc >> bits) as u8);
         }
     }
@@ -515,6 +542,18 @@ mod tests {
             Err(IdentityError::Io { .. })
         ));
         assert!(!dir.0.join(CA_KEY).exists());
+    }
+
+    /// An app's own directory on Android is 771 and belongs to the app twice over.
+    /// The server refused it, so it could not be started on a phone.
+    #[test]
+    fn an_android_app_is_not_somebody_else_to_itself() {
+        let app = 10446;
+        assert!(!others_can_write(0o771, app, app, true));
+        assert!(others_can_write(0o773, app, app, true), "anybody at all");
+        assert!(others_can_write(0o771, app, 1023, true), "a shared group");
+        assert!(others_can_write(0o771, 1000, 1000, false), "not Android");
+        assert!(!others_can_write(0o755, 1000, 1000, false));
     }
 
     #[cfg(unix)]

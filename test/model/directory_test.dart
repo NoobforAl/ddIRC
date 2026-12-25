@@ -153,6 +153,7 @@ void main() {
       // IRC does. Adding #debian beside a hand-typed #Debian would join the
       // same room twice and show it twice in the strip.
       expect(toggleChannel(const ['#Debian'], '#debian'), isEmpty);
+      expect(toggleChannel(const ['#Debian key'], '#debian'), isEmpty);
     });
 
     test('leaves every other entry exactly as the user wrote it', () {

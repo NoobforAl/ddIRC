@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import '../rust/api/client.dart' as core;
 import '../rust/api/types.dart';
 import '../text/markdown.dart';
+import '../text/visible.dart';
 import 'chat_state.dart';
 import 'errors.dart';
 import 'history.dart';
@@ -321,13 +322,14 @@ class Conversation {
 /// as unknown — which is exactly what a hand-maintained second list would
 /// drift into.
 enum SlashCommand {
-  join('join', '<#channel>', 'Join a channel'),
+  join('join', '<#channel> [password]', 'Join a channel'),
   msg('msg', '<nick> <message>', 'Send someone a private message'),
   query('query', '<nick>', 'Open a conversation with someone, saying nothing'),
   me('me', '<action>', 'Say what you are doing, in the third person'),
   nick('nick', '<nickname>', 'Change your nickname'),
   topic('topic', '<text>', 'Set the topic of this channel'),
-  part('part', '[reason]', 'Leave this channel');
+  kick('kick', '<nick> [reason]', 'Remove someone from this channel'),
+  part('part', '[reason]', 'Leave this channel, or close this chat');
 
   const SlashCommand(this.name, this.usage, this.description);
 
@@ -367,6 +369,7 @@ class SessionModel extends ChangeNotifier {
     this.isXmpp = false,
     this.onLine,
     this.onRead,
+    this.inView,
     Future<BigInt?> Function(String filename, String from, BigInt? size)?
     partialLookup,
   }) : _nick = config.nickname,
@@ -394,6 +397,33 @@ class SessionModel extends ChangeNotifier {
   /// on the desktop while the phone is in a pocket is exactly the case where
   /// one screen has to take back what another is still showing.
   final void Function(Conversation)? onRead;
+
+  /// Whether this network is the one the user is looking at, if anyone knows.
+  ///
+  /// The open conversation of a network behind another one, or of an app that is
+  /// not in front, is not being read. Without this a message arriving there was
+  /// marked read on the spot, and nobody was told about it.
+  final bool Function()? inView;
+
+  /// Whether [conversation] is on screen in front of somebody.
+  bool isViewing(Conversation conversation) =>
+      identical(conversation, active) && _inView;
+
+  bool get _inView => inView?.call() ?? true;
+
+  /// The user is looking at this network again: what came into the open
+  /// conversation meanwhile has now been seen.
+  void lookedAt() {
+    final conversation = active;
+    if (conversation != null) _seen(conversation);
+  }
+
+  void _seen(Conversation conversation) {
+    conversation.markRead();
+    _rememberRead(conversation);
+    onRead?.call(conversation);
+    notifyListeners();
+  }
 
   final BigInt connectionId;
 
@@ -542,7 +572,25 @@ class SessionModel extends ChangeNotifier {
   /// reverse offer asks us to listen, listening means disclosing an address,
   /// and the core refuses that behind a proxy. Better to say so on the row
   /// than to offer an Accept button whose only outcome is a refusal.
-  bool get usesProxy => config.proxy != null;
+  /// True as well when only its files do: a server on this machine is dialled
+  /// directly, and what is offered over it still goes through the proxy.
+  bool get usesProxy => _proxy != null || _fileProxy != null;
+
+  /// The proxy this connection is made through now, or null for none.
+  ///
+  /// Not [config]'s, which is the one it was opened with: a connection can be
+  /// moved while it is up.
+  ProxyConfig? get proxy => _proxy;
+
+  late ProxyConfig? _proxy = config.proxy;
+  late ProxyConfig? _fileProxy = config.fileProxy;
+
+  /// The core has been told to use another way out. See [Workspace].
+  void routeChanged(ProxyConfig? proxy, ProxyConfig? fileProxy) {
+    _proxy = proxy;
+    _fileProxy = fileProxy;
+    if (!_disposed) notifyListeners();
+  }
 
   /// What to show above the composer, or null for nothing.
   Notice? get notice => _notice;
@@ -709,6 +757,12 @@ class SessionModel extends ChangeNotifier {
   bool _notifyQueued = false;
   bool _disposed = false;
 
+  /// The channels the server has us in, by key, since it last welcomed us.
+  final Set<String> _joined = {};
+
+  /// The channels the user has asked to leave, until the server confirms.
+  final Set<String> _leaving = {};
+
   /// Stop waiting out the reconnect backoff and try again now.
   ///
   /// The connection, and with it the scrollback, survives — this wakes the
@@ -721,8 +775,8 @@ class SessionModel extends ChangeNotifier {
     _disposed = true;
     _noticeTimer?.cancel();
     _directoryTimeout?.cancel();
-    _subscription?.cancel();
-    core.disconnect(id: connectionId, reason: 'ddIRC');
+    unawaited(_subscription?.cancel());
+    unawaited(core.disconnect(id: connectionId, reason: 'ddIRC'));
     super.dispose();
   }
 
@@ -914,6 +968,8 @@ class SessionModel extends ChangeNotifier {
   /// come through here. Recording the intention before the request goes out is
   /// what lets the answer open a tab; a join that skipped this would land in
   /// the list on the left and nowhere else.
+  ///
+  /// [key] is for a channel that asks for one.
   Future<void> joinChannel(String channel, {String? key}) async {
     final name = channel.trim();
     if (name.isEmpty) return;
@@ -921,7 +977,11 @@ class SessionModel extends ChangeNotifier {
     // Already in it — the browser will happily offer a channel you are in, and
     // the server will not send a second JOIN to answer with. Open it here
     // instead, so pressing Join is never a press that does nothing.
-    if (_conversations.containsKey(_key(name))) {
+    //
+    // Really in it, and not merely on screen: a channel that would not have us
+    // back after a reconnect is still in the list, and asking to join it was
+    // answered by showing it.
+    if (_joined.contains(_key(name))) {
       _requested.remove(_key(name));
       select(name);
       return;
@@ -987,6 +1047,32 @@ class SessionModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Take a direct conversation out of the list. Nothing is sent: the other
+  /// person is not told, and is not blocked. It is back when either of you says
+  /// something.
+  ///
+  /// Returns why not, when a file is still moving in it: the card is the only
+  /// place that can be stopped from. An offer nobody answered is turned down.
+  Future<String?> closeDirect(String nick) async {
+    final conversation = _conversations[_key(nick)];
+    if (conversation == null || conversation.isChannel) return null;
+    if (conversation.pending) return 'answer the request first';
+    final files = [for (final line in conversation.lines) ?line.transfer];
+    if (files.any((f) => f.stage == TransferStage.running)) {
+      return 'a file is still being transferred here; cancel it first';
+    }
+    for (final file in files) {
+      if (file.stage == TransferStage.offered) await cancelTransfer(file.id);
+    }
+    // Read by whoever closes it, so no notification is left asking about it.
+    conversation.markRead();
+    _rememberRead(conversation);
+    onRead?.call(conversation);
+    _close(conversation.name);
+    notifyListeners();
+    return null;
+  }
+
   /// Say something to the user. Replaces whatever was there.
   ///
   /// One at a time, deliberately: a stack of notices above the composer is a
@@ -1017,6 +1103,15 @@ class SessionModel extends ChangeNotifier {
 
   void dismissNotice() => raiseNotice(null);
 
+  /// Go to the next open conversation, or the one before, round and round.
+  void selectNext({bool backwards = false}) {
+    final among = tabs.length > 1 ? tabs : conversations;
+    if (among.isEmpty) return;
+    final at = among.indexWhere((c) => identical(c, active));
+    final next = at == -1 ? 0 : (at + (backwards ? -1 : 1)) % among.length;
+    select(among[next].name);
+  }
+
   void select(String name) {
     final key = _key(name);
     if (!_conversations.containsKey(key)) return;
@@ -1035,11 +1130,7 @@ class SessionModel extends ChangeNotifier {
       _conversations[previous]?.unreadMarker = null;
     }
     _active = key;
-    final conversation = _conversations[key]!;
-    conversation.markRead();
-    _rememberRead(conversation);
-    onRead?.call(conversation);
-    notifyListeners();
+    _seen(_conversations[key]!);
   }
 
   /// Mark [name] as read without opening it — from the list's menu, for a
@@ -1082,7 +1173,7 @@ class SessionModel extends ChangeNotifier {
       // marker: opening it again from the list should still say where to start.
       _conversations[key]!.unreadMarker = null;
       _active = _tabs.isEmpty ? null : _tabs[index.clamp(0, _tabs.length - 1)];
-      if (_active != null) _conversations[_active]!.markRead();
+      if (_active != null) return _seen(_conversations[_active]!);
     }
     notifyListeners();
   }
@@ -1100,7 +1191,7 @@ class SessionModel extends ChangeNotifier {
       pending: pending,
       openTab: openTab,
     );
-    final isActive = _key(name) == _active;
+    final isActive = isViewing(conversation);
     conversation.add(
       line,
       active: isActive,
@@ -1213,6 +1304,8 @@ class SessionModel extends ChangeNotifier {
         _nick = nick;
         _network = network;
         _auth = auth;
+        _joined.clear();
+        _leaving.clear();
         _logConnection('registered on ${network ?? 'server'} as $nick');
         if (auth is AuthOutcome_NickServFallback) {
           _logConnection('SASL unavailable (${auth.reason}) — used NickServ');
@@ -1368,6 +1461,7 @@ class SessionModel extends ChangeNotifier {
         // Consumed rather than read, so joining `#x`, parting, and being put
         // back in it by the server does not reopen a tab the user closed.
         final asked = isSelf && _requested.remove(_key(channel));
+        if (isSelf) _joined.add(_key(channel));
         _addLine(
           channel,
           ChatLine.system(
@@ -1404,7 +1498,16 @@ class SessionModel extends ChangeNotifier {
         :final reason,
       ):
         if (isSelf) {
+          _joined.remove(_key(channel));
+          final asked = _leaving.remove(_key(channel));
           _close(channel);
+          // Somebody else's doing, and the conversation it would be said in has
+          // just gone from the screen.
+          if (!asked) {
+            final why = 'You are no longer in $channel${_reason(reason)}.';
+            _logConnection(why);
+            raiseNotice(Notice.warning(why));
+          }
         } else {
           _addLine(
             channel,
@@ -1416,6 +1519,19 @@ class SessionModel extends ChangeNotifier {
             isChannel: true,
           );
         }
+
+      case IrcEvent_Invited(:final channel, :final by):
+        // Anybody can send one, as they can a first message, so the same
+        // people are not heard.
+        if (settings.isBlocked(profileId, by)) return;
+        final asked = '${showHidden(by)} invites you to ${showHidden(channel)}';
+        _logConnection(asked);
+        raiseNotice(
+          Notice.info(
+            asked,
+            action: ('Join', () => unawaited(joinChannel(channel))),
+          ),
+        );
 
       case IrcEvent_Quit(:final channel, :final nick, :final reason):
         _addLine(
@@ -1435,6 +1551,11 @@ class SessionModel extends ChangeNotifier {
         :final isSelf,
       ):
         if (isSelf) _nick = new_;
+        if (channel.isEmpty) {
+          // Ours, while in no channel it could be shown in.
+          _logConnection('you are now $new_');
+          break;
+        }
         _addLine(
           channel,
           ChatLine.system('$old is now $new_', now, SystemKind.presence),
@@ -1732,6 +1853,8 @@ class SessionModel extends ChangeNotifier {
         _tabs.add(_active!);
         _invalidateLists();
       }
+      // What takes its place is on screen now, and so has been seen.
+      if (_active != null && _inView) _seen(_conversations[_active]!);
     }
   }
 
@@ -1925,13 +2048,18 @@ class SessionModel extends ChangeNotifier {
   }
 
   /// Leave a channel. The conversation closes when the server confirms.
-  Future<String?> leave(String channel, {String? reason}) => _run(
-    () => core.part_(
-      id: connectionId,
-      channel: channel,
-      reason: (reason == null || reason.trim().isEmpty) ? null : reason.trim(),
-    ),
-  );
+  Future<String?> leave(String channel, {String? reason}) {
+    _leaving.add(_key(channel));
+    return _run(
+      () => core.part_(
+        id: connectionId,
+        channel: channel,
+        reason: (reason == null || reason.trim().isEmpty)
+            ? null
+            : reason.trim(),
+      ),
+    );
+  }
 
   /// Run one core call, turning a failure into a string the UI can show.
   static Future<String?> _run(Future<void> Function() action) async {
@@ -1976,6 +2104,27 @@ class SessionModel extends ChangeNotifier {
   /// With [replyTo], plain text is sent as a reply to that message. A slash
   /// command ignores it: `/me` and the rest have no room for a quote.
   Future<String?> submit(String input, {ReplyRef? replyTo}) async {
+    try {
+      return await _submit(input, replyTo: replyTo);
+    } catch (e) {
+      // A core that is too busy to take it, or no longer there.
+      return describeError(e);
+    }
+  }
+
+  /// Whether something said now has anywhere to go.
+  ///
+  /// An XMPP account that is reconnecting does: its stream holds what is said
+  /// until it is resumed. IRC has nothing of the kind.
+  bool get _canSend => switch (_status) {
+    ConnectionStatus_Connected() => true,
+    ConnectionStatus_Disconnected() => false,
+    _ => isXmpp,
+  };
+
+  static const _notConnected = 'Not connected, so that was not sent.';
+
+  Future<String?> _submit(String input, {ReplyRef? replyTo}) async {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return null;
     // Markdown becomes IRC formatting before anything else looks at the line,
@@ -1991,6 +2140,8 @@ class SessionModel extends ChangeNotifier {
     final text = settings.markdown && !isXmpp && !trimmed.startsWith('/')
         ? markdownToMirc(trimmed)
         : trimmed;
+
+    if (!text.startsWith('/') && !_canSend) return _notConnected;
 
     if (!text.startsWith('/') && replyTo != null) {
       final target = active;
@@ -2030,19 +2181,26 @@ class SessionModel extends ChangeNotifier {
     // fall-through to "unknown command" did.
     String? usage() => 'usage: ${command.usageLine}';
 
+    // Everything but opening a conversation is a request to the server.
+    if (command != SlashCommand.query && !_canSend) return _notConnected;
+
     try {
       switch (command) {
         case SlashCommand.join:
           if (argument.isEmpty) return usage();
-          await joinChannel(argument);
+          // A second word is the channel's password. No channel has a space in
+          // its name.
+          final words = argument.split(RegExp(r'\s+'));
+          await joinChannel(
+            words.first,
+            key: words.length > 1 ? words[1] : null,
+          );
         case SlashCommand.part:
           final target = active;
           if (target == null) return 'not in a channel';
-          await core.part_(
-            id: connectionId,
-            channel: target.name,
-            reason: argument.isEmpty ? null : argument,
-          );
+          // A person is not a channel, and a server refuses to part from one.
+          if (!target.isChannel) return await closeDirect(target.name);
+          return await leave(target.name, reason: argument);
         case SlashCommand.nick:
           if (argument.isEmpty) return usage();
           await core.setNick(id: connectionId, nick: argument);
@@ -2067,6 +2225,19 @@ class SessionModel extends ChangeNotifier {
             id: connectionId,
             channel: target.name,
             topic: argument,
+          );
+        case SlashCommand.kick:
+          if (argument.isEmpty) return usage();
+          final target = active;
+          if (target == null || !target.isChannel) {
+            return 'not in a channel';
+          }
+          final gap = argument.indexOf(' ');
+          await core.kick(
+            id: connectionId,
+            channel: target.name,
+            nick: gap == -1 ? argument : argument.substring(0, gap),
+            reason: gap == -1 ? null : argument.substring(gap + 1).trim(),
           );
         case SlashCommand.msg:
           final gap = argument.indexOf(' ');

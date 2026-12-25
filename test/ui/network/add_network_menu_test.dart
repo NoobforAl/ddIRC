@@ -1,4 +1,4 @@
-// Where the Add menu opens on the empty screen.
+// Where the Add menu opens on the empty screen, and what it offers.
 //
 // The menu is meant to come out from under the button that opened it, lined up
 // with the button's left edge. On the empty screen it did not: the column the
@@ -13,6 +13,7 @@
 // that holds at one width is not yet a position: on the narrowest screens the
 // menu has the least room between the button's edge and the screen's.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -72,6 +73,27 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // The camera plugin has no Windows or Linux side, and offering a scan there
+  // opened a black square.
+  testWidgets('scanning is offered only where there is a scanner', (
+    tester,
+  ) async {
+    await pumpEmpty(tester, 360);
+    await tester.tap(addButton());
+    await tester.pumpAndSettle();
+
+    final desktop = {
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }.contains(defaultTargetPlatform);
+    expect(
+      find.text('Scan a QR code'),
+      desktop ? findsNothing : findsOneWidget,
+    );
+    expect(find.text('Add one by hand'), findsOneWidget);
+    expect(find.text('Import a .irc file'), findsOneWidget);
+  }, variant: TargetPlatformVariant.all(excluding: {TargetPlatform.fuchsia}));
 
   for (final width in _widths) {
     group('at $width dp', () {

@@ -5,6 +5,7 @@
 //! or protocol internals, and it leaves us free to change or vendor the
 //! underlying crate without touching Dart.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use zeroize::Zeroizing;
@@ -72,7 +73,7 @@ pub enum ConfigError {
 /// There is no fallback. If a proxy is configured and cannot be reached, the
 /// connection fails. Quietly dialling direct instead would defeat the one thing
 /// a proxy is for, at exactly the moment it mattered most.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ProxyConfig {
     pub host: String,
     pub port: u16,
@@ -137,6 +138,29 @@ impl std::fmt::Debug for ProxyConfig {
     }
 }
 
+/// Which way a connection leaves this machine, changed while it is running.
+///
+/// A connection is handed its proxy when it opens and reconnects by itself for
+/// as long as it lives, so the answer it was opened with is not good for ever:
+/// someone switches Tor on, or Tor restarts on another port. Without a way to
+/// say so, a network opened directly went on reconnecting directly for the rest
+/// of the session while the settings page said everything went through Tor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// Connect this way: through `proxy`, or directly when it is `None`.
+    ///
+    /// `file_proxy` is [`ServerConfig::file_proxy`].
+    Open {
+        proxy: Option<ProxyConfig>,
+        file_proxy: Option<ProxyConfig>,
+    },
+    /// Do not connect at all until told otherwise. A live connection is closed.
+    ///
+    /// For when the way out is not there: Tor is still starting, or was switched
+    /// off and nobody has said that going directly is all right.
+    Hold { reason: String },
+}
+
 /// How to reach a server. TLS is not configurable: every connection uses it.
 #[derive(Clone, Default)]
 pub struct ServerConfig {
@@ -151,6 +175,8 @@ pub struct ServerConfig {
     pub realname: Option<String>,
     /// Channels to join once registered.
     pub channels: Vec<String>,
+    /// The passwords of those that have one, by channel name in lower case.
+    pub channel_keys: HashMap<String, Zeroizing<String>>,
 
     /// SASL account name. Requires `sasl_password`.
     pub sasl_account: Option<String>,
@@ -180,6 +206,14 @@ pub struct ServerConfig {
     /// against any per-server override before it gets here, so the core is
     /// handed one answer rather than a policy to interpret.
     pub proxy: Option<ProxyConfig>,
+
+    /// The proxy for files when the server itself is dialled without one.
+    ///
+    /// Set for a server on this machine while a proxy is in force everywhere
+    /// else. That connection never leaves the machine, so it needs no proxy; a
+    /// file offered over it can come from anywhere, because the thing on this
+    /// machine may be a bouncer or a tunnel. See [`ServerConfig::file_route`].
+    pub file_proxy: Option<ProxyConfig>,
 }
 
 impl std::fmt::Debug for ServerConfig {
@@ -199,17 +233,25 @@ impl std::fmt::Debug for ServerConfig {
             .field("username", &self.username)
             .field("realname", &self.realname)
             .field("channels", &self.channels)
+            .field("channel_keys", &self.channel_keys.len())
             .field("sasl_account", &self.sasl_account)
             .field("sasl_password", &shown(&self.sasl_password))
             .field("nickserv_password", &shown(&self.nickserv_password))
             .field("server_password", &shown(&self.server_password))
             .field("extra_root_cert", &self.extra_root_cert)
             .field("proxy", &self.proxy)
+            .field("file_proxy", &self.file_proxy)
             .finish()
     }
 }
 
 impl ServerConfig {
+    /// The proxy a file transfer goes through: the connection's own, or the one
+    /// given for files when the connection has none.
+    pub(crate) fn file_route(&self) -> Option<&ProxyConfig> {
+        self.proxy.as_ref().or(self.file_proxy.as_ref())
+    }
+
     /// The standard port for IRC over TLS.
     pub const DEFAULT_TLS_PORT: u16 = 6697;
 
@@ -259,6 +301,9 @@ impl ServerConfig {
             // the other end is really Tor is not knowable from here, and
             // guessing would refuse working configurations.
             return Err(ConfigError::OnionWithoutProxy(self.host.clone()));
+        }
+        if let Some(proxy) = &self.file_proxy {
+            proxy.validate()?;
         }
         Ok(())
     }

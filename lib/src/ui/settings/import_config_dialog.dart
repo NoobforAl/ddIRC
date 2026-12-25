@@ -272,9 +272,10 @@ class _ImportConfigDialogState extends State<ImportConfigDialog> {
 
     final store = ProfileScope.of(context);
     var saved = 0;
+    final unkept = <String>[];
     for (final draft in _drafts) {
       if (!draft.selected) continue;
-      await store.save(
+      final kept = await store.save(
         draft.profile,
         // Empty means "there is none", which for a network being created for
         // the first time is the same as clearing: there is nothing stored
@@ -285,9 +286,28 @@ class _ImportConfigDialogState extends State<ImportConfigDialog> {
         proxyPassword: draft.source.proxyPassword ?? '',
       );
       saved++;
+      if (!kept) unkept.add(draft.profile.serverName);
     }
 
     if (!mounted) return;
+    if (unkept.isNotEmpty) {
+      await showSoftDialog<void>(
+        context: context,
+        builder: (context) => SettingsDialog(
+          title: 'Imported without passwords',
+          children: [
+            SettingsNote(
+              text:
+                  'This device would not store the passwords for '
+                  '${unkept.join(', ')}. Everything else was imported. Add them '
+                  'again in the settings of each network.',
+              isError: true,
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+    }
     Navigator.of(context).pop(saved);
   }
 

@@ -7,6 +7,16 @@
 //! fit together - and the two policies that were the reason the library's own
 //! client is not used.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -261,6 +271,7 @@ fn account(port: u16, pki: Option<&Pki>, password: &str) -> XmppConfig {
         nickname: None,
         extra_root_cert: pki.map(|p| p.ca_path.to_string_lossy().into_owned()),
         proxy: None,
+        file_proxy: None,
     }
 }
 

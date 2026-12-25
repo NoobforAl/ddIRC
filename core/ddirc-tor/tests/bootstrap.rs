@@ -12,6 +12,16 @@
 //! bootstrap commentary and the time it took, and that is the number the
 //! decision to ship this rests on.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -106,7 +116,7 @@ async fn bootstrap(tor: &TorService) -> Duration {
 async fn tor_bootstraps_and_says_how_long_it_took() {
     logging();
     let dir = TempDir::new("bootstrap");
-    let tor = TorService::start(&dir.0)
+    let tor = TorService::start(&dir.0, None)
         .await
         .expect("Tor would not start");
     println!("SOCKS5 on 127.0.0.1:{}", tor.port());
@@ -137,7 +147,7 @@ const CHANNELS: [&str; 2] = ["#oftc", "#debian"];
 async fn the_client_registers_through_the_bundled_tor() {
     logging();
     let dir = TempDir::new("register");
-    let tor = TorService::start(&dir.0)
+    let tor = TorService::start(&dir.0, None)
         .await
         .expect("Tor would not start");
     let took = bootstrap(&tor).await;
@@ -154,8 +164,8 @@ async fn the_client_registers_through_the_bundled_tor() {
         proxy: Some(ProxyConfig {
             host: "127.0.0.1".to_owned(),
             port: tor.port(),
-            username: None,
-            password: None,
+            username: Some(tor.credentials().username.clone()),
+            password: Some(tor.credentials().password.clone().into()),
         }),
         ..Default::default()
     };
@@ -257,8 +267,7 @@ async fn the_client_registers_through_the_bundled_tor() {
         let (name, count) = rosters
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(channel))
-            .map(|(name, count)| (name.as_str(), *count))
-            .unwrap_or((channel, 0));
+            .map_or((channel, 0), |(name, count)| (name.as_str(), *count));
         println!("{name}: {count} people");
         // A public channel this size is never down to one person, and one
         // person is exactly what a roster read too early reports.

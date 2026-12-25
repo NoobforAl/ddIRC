@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../model/app_lock.dart';
@@ -8,9 +9,9 @@ import '../../theme.dart';
 import '../design/app_mark.dart';
 import '../design/motion.dart';
 
-/// Sits between the boot splash and the workspace. Locks on first build — a
-/// cold launch — and again every time the app returns from the background,
-/// for as long as [AppLockSettings.enabled] says to.
+/// Sits over everything the app shows, dialogs included. Locks when the app has
+/// started — a cold launch — and again every time it returns from the
+/// background, for as long as [AppLockSettings.enabled] says to.
 ///
 /// A UI gate only: connections already open keep running behind it. This
 /// protects a device someone else has picked up, not data at rest — the
@@ -21,9 +22,18 @@ import '../design/motion.dart';
 /// would re-lock on a plain alt-tab. This only cares about the raw lifecycle
 /// transition — actually leaving and returning to the app.
 class AppLockGate extends StatefulWidget {
-  const AppLockGate({super.key, required this.child, this.biometrics});
+  const AppLockGate({
+    super.key,
+    required this.child,
+    this.active,
+    this.biometrics,
+  });
 
   final Widget child;
+
+  /// Whether there is anything to lock yet; from the start if not given. While
+  /// false nothing is covered, so a start that failed can be tried again.
+  final ValueListenable<bool>? active;
 
   /// For tests: bypasses `local_auth` entirely.
   @visibleForTesting
@@ -40,12 +50,15 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   bool _locked = false;
   bool _authenticating = false;
   bool _primed = false;
+
+  bool get _active => widget.active?.value ?? true;
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.active?.addListener(_prime);
   }
 
   @override
@@ -54,10 +67,14 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
     // Cached rather than looked up again in the lifecycle callback below,
     // which runs outside the build phase this scope lookup expects.
     _lock = AppLockScope.of(context);
-    if (!_primed) {
-      _primed = true;
-      _lockIfEnabled();
-    }
+    _prime();
+  }
+
+  /// The first lock, once.
+  void _prime() {
+    if (_primed || !_active) return;
+    _primed = true;
+    _lockIfEnabled();
   }
 
   @override
@@ -84,13 +101,13 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   }
 
   void _coverIfEnabled() {
-    if (_lock?.enabled != true || _locked) return;
+    if (!_active || _lock?.enabled != true || _locked) return;
     setState(() => _locked = true);
     _lock?.locked.value = true;
   }
 
   void _lockIfEnabled() {
-    if (_lock?.enabled != true) return;
+    if (!_active || _lock?.enabled != true) return;
     setState(() => _locked = true);
     _lock?.locked.value = true;
     unawaited(_unlock());
@@ -110,6 +127,7 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.active?.removeListener(_prime);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -118,7 +136,12 @@ class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        widget.child,
+        // Covered is not enough: a keyboard goes on typing into a field it had
+        // focus in, and a screen reader reads out what it cannot see is hidden.
+        ExcludeFocus(
+          excluding: _locked,
+          child: ExcludeSemantics(excluding: _locked, child: widget.child),
+        ),
         // Keyed rather than swapped for null on every busy-state change, so
         // the fade-and-scale in `Appear` plays once on the way in and once on
         // the way out — not every time a check starts or finishes.

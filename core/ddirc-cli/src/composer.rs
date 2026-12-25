@@ -122,11 +122,17 @@ pub fn places(area: Rect, label_width: u16, hint_width: u16) -> Places {
     }
 }
 
+/// A width in the terminal's own unit. What does not fit in it does not fit on any
+/// screen either, so the most there is stands for it.
+pub fn cells(width: usize) -> u16 {
+    u16::try_from(width).unwrap_or(u16::MAX)
+}
+
 /// Draw the bar and, if `cursor` says so, put the terminal's cursor in it.
 ///
 /// `cursor` is false while something is on top of the bar: the cursor belongs
 /// to whatever has the keys, and one blinking under a popup says the wrong thing.
-pub fn render(frame: &mut Frame, area: Rect, composer: &Composer, cursor: bool) {
+pub fn render(frame: &mut Frame<'_>, area: Rect, composer: &Composer<'_>, cursor: bool) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -137,7 +143,7 @@ pub fn render(frame: &mut Frame, area: Rect, composer: &Composer, cursor: bool) 
     };
     let has_text = !composer.input.value().is_empty();
     let hint = if has_text { composer.hint } else { "" };
-    let at = places(area, chip.width() as u16, hint.width() as u16);
+    let at = places(area, cells(chip.width()), cells(hint.width()));
 
     let edge = Style::new().fg(FILL);
     let across = |glyph: &str, r: Rect| {
@@ -207,14 +213,14 @@ pub fn render(frame: &mut Frame, area: Rect, composer: &Composer, cursor: bool) 
         let scroll = composer.input.visual_scroll(at.text.width as usize);
         frame.render_widget(
             Paragraph::new(composer.input.value())
-                .scroll((0, scroll as u16))
+                .scroll((0, cells(scroll)))
                 .style(Style::new().fg(TEXT).bg(FILL)),
             at.text,
         );
         if cursor {
-            let column = composer.input.visual_cursor().saturating_sub(scroll) as u16;
+            let column = cells(composer.input.visual_cursor().saturating_sub(scroll));
             frame.set_cursor_position(Position::new(
-                (at.text.x + column).min(at.text.x + at.text.width - 1),
+                at.text.x + column.min(at.text.width - 1),
                 at.text.y,
             ));
         }
@@ -295,7 +301,7 @@ mod tests {
         let at = cursor.unwrap();
         assert_eq!(at.y, 1);
         let middle: Vec<char> = screen.lines().nth(1).unwrap().chars().collect();
-        let placeholder_at = middle.iter().position(|c| *c == 'W').unwrap() as u16;
+        let placeholder_at = cells(middle.iter().position(|c| *c == 'W').unwrap());
         assert_eq!(at.x, placeholder_at);
     }
 
@@ -306,7 +312,7 @@ mod tests {
         assert!(!screen.contains("Write a message"), "{screen}");
         assert!(screen.contains("↵ send"), "{screen}");
         let middle: Vec<char> = screen.lines().nth(1).unwrap().chars().collect();
-        let start = middle.iter().position(|c| *c == 'h').unwrap() as u16;
+        let start = cells(middle.iter().position(|c| *c == 'h').unwrap());
         assert_eq!(cursor.unwrap().x, start + 5, "the cursor follows the text");
     }
 

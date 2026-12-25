@@ -46,7 +46,10 @@ class NoticeBar extends StatelessWidget {
         ),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        // One line sits level with the buttons beside it; more start at the top.
+        crossAxisAlignment: notice.detail == null
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
@@ -94,6 +97,18 @@ class NoticeBar extends StatelessWidget {
               ),
             ),
           ),
+          if (notice.action case (final label, final run)?)
+            TextButton(
+              onPressed: () {
+                onDismiss();
+                run();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: t.accent,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: Text(label),
+            ),
           const SizedBox(width: 4),
           IconButton(
             onPressed: onDismiss,

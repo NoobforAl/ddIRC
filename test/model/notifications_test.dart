@@ -653,7 +653,7 @@ void main() {
     // A system switch above the app's own, which Android enforces silently:
     // the settings page can only name it if the host says which one is off.
     group('a system switch blocking notifications', () {
-      Future<NotificationBlock?> blockFor(Object? answer) async {
+      Future<NotificationBlock?> blockFor(Object? answer) {
         binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
           call,
         ) async {

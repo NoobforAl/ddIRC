@@ -139,7 +139,10 @@ services:
     profiles: ["xmpp"]
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5223:5223"
+      # The host side can be moved with XMPP_PORT. Windows reserves blocks of ports
+      # that change with a reboot, and when one covers 5223 the container starts,
+      # reports healthy, and is simply not published.
+      - "127.0.0.1:${XMPP_PORT:-5223}:5223"
       # File upload (XEP-0363). The slot the server hands out points here, and the
       # client uploads to it over HTTPS on its own connection, not over 5223.
       - "127.0.0.1:5443:5443"

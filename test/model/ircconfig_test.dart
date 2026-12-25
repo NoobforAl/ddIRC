@@ -326,6 +326,23 @@ networks:
       );
     });
 
+    test('a network whose own proxy is not usable is not added', () {
+      // Added, it would never connect; without the proxy, it would connect
+      // directly when the file said not to.
+      for (final proxy in ['', "    proxy:\n      host: '127.0.0.1'\n"]) {
+        expect(
+          () => one("    proxyMode: 'custom'\n$proxy"),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('proxy'),
+            ),
+          ),
+        );
+      }
+    });
+
     test('a proxy password, nested where the proxy is', () {
       final network = one(
         "    proxyMode: 'custom'\n    proxy:\n      host: '127.0.0.1'\n"

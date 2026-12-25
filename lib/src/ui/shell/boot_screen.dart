@@ -62,7 +62,7 @@ class _BootScreenState extends State<BootScreen> {
   @override
   void initState() {
     super.initState();
-    _start();
+    unawaited(_start());
   }
 
   @override

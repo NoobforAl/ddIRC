@@ -281,9 +281,10 @@ Both serious downstream users, [Halloy](https://github.com/squidowl/halloy) and
 We depend on the published crate and treat vendoring as a **planned escape
 hatch**, not a surprise. IRC is a frozen protocol, so a fork carries no ongoing
 maintenance tax. If we hit the gaps they hit — flood protection, rustls
-behaviour — the fork goes in `core/vendor/irc` and nothing else changes. One such
-gap has been hit so far, in the protocol half: `core/vendor/irc-proto` is the
-published crate with a limit on line length.
+behaviour — the fork goes in `core/vendor/irc` and nothing else changes. Both
+halves are there now, each the published crate with a few edits its `README.md`
+lists: `core/vendor/irc-proto` for a limit on line length, and `core/vendor/irc`
+so that a server with a dead IPv6 address is still reached at its IPv4 one.
 
 `tray_manager` is the Dart side's only new dependency, and it is the companion
 to `window_manager`, which was already here. It exists because hiding a window

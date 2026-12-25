@@ -5,6 +5,8 @@
 //! nothing from the `irc` crate can leak into Dart, and the shapes here can be
 //! tuned for Dart ergonomics without disturbing the core.
 
+use std::collections::HashMap;
+
 use ddirc_core::api::{events, types};
 use ddirc_core::dcc;
 use ddirc_core::media;
@@ -295,6 +297,11 @@ pub enum IrcEvent {
         is_self: bool,
         reason: Option<String>,
     },
+    /// Somebody asks us into a channel.
+    Invited {
+        channel: String,
+        by: String,
+    },
     Quit {
         channel: String,
         nick: String,
@@ -500,6 +507,8 @@ pub struct ServerConfig {
     pub username: Option<String>,
     pub realname: Option<String>,
     pub channels: Vec<String>,
+    /// The passwords of those that have one, by channel name.
+    pub channel_keys: Option<HashMap<String, String>>,
     pub sasl_account: Option<String>,
     pub sasl_password: Option<String>,
     pub nickserv_password: Option<String>,
@@ -507,6 +516,34 @@ pub struct ServerConfig {
     /// Dial through this proxy rather than connecting directly. There is no
     /// fallback: if it is set and unreachable, the connection fails.
     pub proxy: Option<ProxyConfig>,
+    /// The proxy for files when the server itself is dialled without one,
+    /// because it is on this machine and a proxy is in force everywhere else.
+    pub file_proxy: Option<ProxyConfig>,
+}
+
+/// Which way a connection leaves this machine, changed while it is running.
+#[derive(Debug, Clone)]
+pub enum ConnectionRoute {
+    /// Through `proxy`, or directly when it is null.
+    Open {
+        proxy: Option<ProxyConfig>,
+        file_proxy: Option<ProxyConfig>,
+    },
+    /// Close the connection and make no other until told otherwise. The reason
+    /// is shown to the user as the connection's status.
+    Hold { reason: String },
+}
+
+impl From<ConnectionRoute> for ddirc_core::api::types::Route {
+    fn from(route: ConnectionRoute) -> Self {
+        match route {
+            ConnectionRoute::Open { proxy, file_proxy } => Self::Open {
+                proxy: proxy.map(Into::into),
+                file_proxy: file_proxy.map(Into::into),
+            },
+            ConnectionRoute::Hold { reason } => Self::Hold { reason },
+        }
+    }
 }
 
 /// How to reach an XMPP account.
@@ -533,6 +570,9 @@ pub struct XmppConfig {
     /// Dial through this proxy rather than connecting directly. There is no
     /// fallback: if it is set and unreachable, the connection fails.
     pub proxy: Option<ProxyConfig>,
+    /// The proxy for files when the server itself is dialled without one,
+    /// because it is on this machine and a proxy is in force everywhere else.
+    pub file_proxy: Option<ProxyConfig>,
 }
 
 /// What a connection test found, when it worked.
@@ -731,6 +771,7 @@ impl From<events::IrcEvent> for IrcEvent {
                 is_self,
                 reason,
             },
+            events::IrcEvent::Invited { channel, by } => Self::Invited { channel, by },
             events::IrcEvent::Quit {
                 channel,
                 nick,
@@ -897,6 +938,13 @@ impl From<ServerConfig> for types::ServerConfig {
             username: config.username.filter(|v| !v.is_empty()),
             realname: config.realname.filter(|v| !v.is_empty()),
             channels: config.channels,
+            channel_keys: config
+                .channel_keys
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, key)| !key.is_empty())
+                .map(|(channel, key)| (channel.to_lowercase(), zeroize::Zeroizing::new(key)))
+                .collect(),
             sasl_account: config.sasl_account.filter(|v| !v.is_empty()),
             sasl_password: secret(config.sasl_password),
             nickserv_password: secret(config.nickserv_password),
@@ -906,6 +954,7 @@ impl From<ServerConfig> for types::ServerConfig {
             // talk the client into trusting an attacker's certificate.
             extra_root_cert: None,
             proxy: config.proxy.map(Into::into),
+            file_proxy: config.file_proxy.map(Into::into),
         }
     }
 }
@@ -922,6 +971,7 @@ impl From<XmppConfig> for ddirc_core::xmpp::config::XmppConfig {
             // Not exposed to Dart, for the reason it is not on `ServerConfig`.
             extra_root_cert: None,
             proxy: config.proxy.map(Into::into),
+            file_proxy: config.file_proxy.map(Into::into),
         }
     }
 }

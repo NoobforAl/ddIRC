@@ -74,7 +74,7 @@ class MessageView extends StatefulWidget {
 
   /// Show a received file in the system's file manager. Null where there is
   /// none, which leaves the finished card without a tap.
-  final ValueChanged<FileTransfer>? onRevealFile;
+  final void Function(FileTransfer, Offset at)? onRevealFile;
 
   /// Whether this connection is proxied. A reverse offer — one that asks us to
   /// listen — is refused either way, but behind a proxy the reason is that it
@@ -322,7 +322,7 @@ class _MessageViewState extends State<MessageView> {
       if (_mentions.value.isNotEmpty) _mentions.value = const [];
     }
     if (position.pixels <= position.minScrollExtent + 300) {
-      _maybeLoadOlder();
+      unawaited(_maybeLoadOlder());
     }
   }
 
@@ -458,7 +458,9 @@ class _MessageViewState extends State<MessageView> {
       var arrived = 0;
       var spoke = false;
       final mentioned = <ChatLine>[];
-      if (_lastLine != null) {
+      // Only when the last one is still there to count from. Deleting the newest
+      // message takes it away, and everything was then counted as new.
+      if (_lastLine != null && all.contains(_lastLine)) {
         for (var i = all.length - 1; i >= 0; i--) {
           if (identical(all[i], _lastLine)) break;
           if (all[i].isSystem) continue;
@@ -738,7 +740,7 @@ class _MessageViewState extends State<MessageView> {
         onCancel: () => widget.onCancelFile?.call(transfer),
         onReveal: widget.onRevealFile == null || transfer.path == null
             ? null
-            : () => widget.onRevealFile!.call(transfer),
+            : (at) => widget.onRevealFile!(transfer, at),
       );
     } else if (first.isSystem) {
       body = _SelectableLine(
@@ -1787,7 +1789,7 @@ class _BubbleState extends State<_Bubble> with SingleTickerProviderStateMixin {
           setState(() => _drag = (_drag + delta).clamp(0, _Bubble._swipeMax));
           if (before < _Bubble._swipeToReply &&
               _drag >= _Bubble._swipeToReply) {
-            HapticFeedback.selectionClick();
+            unawaited(HapticFeedback.selectionClick());
           }
         },
         onHorizontalDragEnd: (d) {
@@ -1966,7 +1968,7 @@ class _BubbleState extends State<_Bubble> with SingleTickerProviderStateMixin {
         onPointerUp: (e) {
           if (!_secondaryDown) return;
           _secondaryDown = false;
-          _menu(i, at: e.position);
+          unawaited(_menu(i, at: e.position));
         },
         onPointerCancel: (_) => _secondaryDown = false,
         child: GestureDetector(

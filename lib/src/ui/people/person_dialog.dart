@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
@@ -96,16 +98,20 @@ class _PersonDialogState extends State<PersonDialog> {
       return value.isEmpty ? null : value;
     }
 
-    People.instance.set(
-      widget.profileId,
-      widget.nick,
-      _card.copyWith(alias: trimmed(_alias.text), note: trimmed(_note.text)),
+    unawaited(
+      People.instance.set(
+        widget.profileId,
+        widget.nick,
+        _card.copyWith(alias: trimmed(_alias.text), note: trimmed(_note.text)),
+      ),
     );
     Navigator.of(context).pop();
   }
 
   void _remove() {
-    People.instance.set(widget.profileId, widget.nick, const PersonCard());
+    unawaited(
+      People.instance.set(widget.profileId, widget.nick, const PersonCard()),
+    );
     Navigator.of(context).pop();
   }
 

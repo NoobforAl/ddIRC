@@ -48,11 +48,14 @@ const AUTHENTICATE_CHUNK: usize = 400;
 /// Nothing here changes registration. If a server offers none of them the
 /// exchange is exactly what it was.
 ///
+/// `multi-prefix` lists every mark a member holds and not only the highest, so
+/// that taking somebody's `@` away leaves the `+` they also had.
+///
 /// `message-tags` and `server-time` are what replies stand on: a server that
 /// grants them gives every message an id to point a reply at and the time it
 /// was really sent, and lets a reply carry `+draft/reply` to say what it
 /// answers. Without them a reply still works, by its text alone.
-const EXTRA_CAPABILITIES: &[&str] = &["away-notify", "message-tags", "server-time"];
+const EXTRA_CAPABILITIES: &[&str] = &["away-notify", "message-tags", "multi-prefix", "server-time"];
 
 /// Credentials for SASL PLAIN.
 ///
@@ -488,7 +491,7 @@ mod tests {
     fn negotiator_awaiting_challenge() -> SaslNegotiator {
         let mut n = SaslNegotiator::new(Some(creds()));
         n.start();
-        let _ = n.advance(&msg("CAP * LS :sasl multi-prefix\r\n"));
+        let _ = n.advance(&msg("CAP * LS :sasl chghost\r\n"));
         let _ = n.advance(&msg("CAP * ACK :sasl\r\n"));
         n
     }
@@ -508,7 +511,7 @@ mod tests {
         let mut n = SaslNegotiator::new(Some(creds()));
         n.start();
 
-        let step = n.advance(&msg("CAP * LS :sasl multi-prefix\r\n"));
+        let step = n.advance(&msg("CAP * LS :sasl chghost\r\n"));
         assert_eq!(rendered(&step)[0].trim_end(), "CAP REQ sasl");
         assert!(step.outcome.is_none());
 
@@ -534,7 +537,7 @@ mod tests {
         n.start();
 
         // Continuation line: no decision yet, and nothing sent.
-        let step = n.advance(&msg("CAP * LS * :multi-prefix away-notify\r\n"));
+        let step = n.advance(&msg("CAP * LS * :chghost away-notify\r\n"));
         assert!(step.send.is_empty());
         assert!(step.outcome.is_none());
 
@@ -554,7 +557,7 @@ mod tests {
         n.start();
         // No `sasl`, so authentication is already decided — but `away-notify`
         // is worth having on its own, and asking for it costs one round trip.
-        let step = n.advance(&msg("CAP * LS :multi-prefix away-notify\r\n"));
+        let step = n.advance(&msg("CAP * LS :chghost away-notify\r\n"));
         assert_eq!(rendered(&step)[0].trim_end(), "CAP REQ away-notify");
         assert!(
             step.outcome.is_none(),
@@ -597,7 +600,7 @@ mod tests {
     fn a_server_offering_nothing_we_want_ends_in_one_step() {
         let mut n = SaslNegotiator::new(Some(creds()));
         n.start();
-        let step = n.advance(&msg("CAP * LS :multi-prefix account-tag\r\n"));
+        let step = n.advance(&msg("CAP * LS :chghost account-tag\r\n"));
 
         // No request at all, so no extra round trip against a server that has
         // nothing this client can use.
@@ -719,7 +722,7 @@ mod tests {
         // and a second outcome to the UI; neither should happen.
         let mut n = SaslNegotiator::new(Some(creds()));
         n.start();
-        let _ = n.advance(&msg("CAP * LS :multi-prefix\r\n"));
+        let _ = n.advance(&msg("CAP * LS :chghost\r\n"));
         assert!(n.is_finished());
 
         let step = n.abandon();

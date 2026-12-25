@@ -181,14 +181,18 @@ fn reader() -> &'static Mutex<Option<Connection>> {
 /// line must not make the store permanently unusable for the rest of the
 /// session.
 fn with<T>(f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
-    let guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = store()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(guard.as_ref().ok_or(StoreError::Closed)?)
 }
 
 /// [`with`], for a read: runs on the reading connection, so it does not queue
 /// behind a write.
 fn read<T>(f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
-    let guard = reader().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = reader()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(guard.as_ref().ok_or(StoreError::Closed)?)
 }
 
@@ -255,8 +259,12 @@ pub fn open(path: &str) -> Result<(), StoreError> {
     tune(&reading)?;
     reading.execute_batch("PRAGMA query_only = ON")?;
 
-    *store().lock().unwrap_or_else(|e| e.into_inner()) = Some(connection);
-    *reader().lock().unwrap_or_else(|e| e.into_inner()) = Some(reading);
+    *store()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(connection);
+    *reader()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(reading);
     Ok(())
 }
 
@@ -296,8 +304,12 @@ fn restrict_to_owner(path: &str) {
 /// this session's queries actually used, cheaply, so the next session's plans
 /// are made from numbers that resemble the file.
 pub fn close() {
-    *reader().lock().unwrap_or_else(|e| e.into_inner()) = None;
-    let mut writer = store().lock().unwrap_or_else(|e| e.into_inner());
+    *reader()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let mut writer = store()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(connection) = writer.as_ref() {
         let _ = connection.execute_batch("PRAGMA optimize");
     }
@@ -306,7 +318,10 @@ pub fn close() {
 
 /// Whether anything is open to write to.
 pub fn is_open() -> bool {
-    store().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    store()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
 }
 
 fn migrate(connection: &Connection) -> Result<(), StoreError> {
@@ -1501,7 +1516,9 @@ mod tests {
     /// serialised behind this rather than run in parallel against each other.
     fn lock() -> std::sync::MutexGuard<'static, ()> {
         static SERIAL: Mutex<()> = Mutex::new(());
-        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+        SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     struct TempStore {
@@ -2157,7 +2174,7 @@ mod tests {
         let archived = ConversationState {
             draft: None,
             archived: true,
-            ..state.clone()
+            ..state
         };
         set_conversation_state(&archived).unwrap();
         assert_eq!(conversation_states().unwrap(), vec![archived]);

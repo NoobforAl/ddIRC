@@ -67,7 +67,7 @@ void main() {
       ).prepare(_file);
     });
 
-    test('comes back as the new bytes, not the original', () async {
+    test('comes back as the new bytes, not the original', () {
       expect(result.bytes, _cleaned);
       expect(result.state, CleanState.cleaned);
       expect(result.kind, 'JPEG');

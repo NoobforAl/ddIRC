@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../model/session.dart';
@@ -41,7 +43,11 @@ class ConversationTabs extends StatelessWidget {
       child: tabs.length < 2
           ? null
           : Container(
-              height: _tabHeight,
+              // Taller for larger text, which it would otherwise cut through.
+              height: math.max(
+                _tabHeight,
+                MediaQuery.textScalerOf(context).scale(_tabHeight - 10) + 10,
+              ),
               decoration: BoxDecoration(
                 color: t.surface,
                 border: Border(
@@ -149,7 +155,17 @@ class _Tab extends StatelessWidget {
                 // The two tabs worth offering to close: the one under the
                 // pointer, and the one you are in.
                 opacity: selected || touch != Touch.none ? 1 : 0,
-                child: _CloseButton(onTap: onClose),
+                // Nor to be hit while it cannot be seen: on a touch screen
+                // there is no pointer to reveal it, and a tap on the end of a
+                // tab closed it.
+                child: IgnorePointer(
+                  ignoring: !selected && touch == Touch.none,
+                  child: Semantics(
+                    label: 'Close ${conversation.name}',
+                    button: true,
+                    child: _CloseButton(onTap: onClose),
+                  ),
+                ),
               ),
             ),
           ],

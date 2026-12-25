@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../../model/session.dart';
@@ -73,7 +75,7 @@ class _ChannelBrowserDialogState extends State<ChannelBrowserDialog> {
   }
 
   void _join(String channel) {
-    session.joinChannel(channel);
+    unawaited(session.joinChannel(channel));
     Navigator.of(context).pop();
   }
 
@@ -93,6 +95,19 @@ class _ChannelBrowserDialogState extends State<ChannelBrowserDialog> {
         .toList(growable: false);
   }
 
+  /// The channel being typed, if the list does not have it: the one nobody
+  /// lists, or past the ones that were sent.
+  String? get _typed {
+    final typed = _query.text.trim();
+    if (typed.isEmpty || typed.contains(RegExp(r'[\s,]'))) return null;
+    final name = typed.startsWith(RegExp('[#&+!]')) ? typed : '#$typed';
+    if (name.length < 2) return null;
+    final known = session.directory.any(
+      (c) => c.name.toLowerCase() == name.toLowerCase(),
+    );
+    return known ? null : name;
+  }
+
   @override
   Widget build(BuildContext context) {
     final matches = _matches;
@@ -110,6 +125,15 @@ class _ChannelBrowserDialogState extends State<ChannelBrowserDialog> {
           ),
         ),
         _status(context),
+        if (_typed case final name?)
+          SettingsActions(
+            children: [
+              SettingsSecondaryButton(
+                label: 'Join $name',
+                onPressed: () => _join(name),
+              ),
+            ],
+          ),
         if (matches.isEmpty)
           _empty(context)
         else

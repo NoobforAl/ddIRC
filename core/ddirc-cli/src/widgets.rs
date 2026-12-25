@@ -18,7 +18,7 @@ pub fn bold() -> Style {
 }
 
 /// A centred box sized to its contents, over whatever is underneath.
-pub fn popup(frame: &mut Frame, title: &str, body: Text<'static>) {
+pub fn popup(frame: &mut Frame<'_>, title: &str, body: Text<'static>) {
     let widget = Popup::new(body)
         .title(format!(" {title} "))
         .border_style(Style::new().fg(ACCENT));

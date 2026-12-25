@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
@@ -142,7 +144,7 @@ class _WindowControlsState extends State<WindowControls> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    _refresh();
+    unawaited(_refresh());
   }
 
   @override
@@ -340,11 +342,7 @@ class _CaptionGlyphPainter extends CustomPainter {
         );
       case _CaptionGlyph.close:
         paint.isAntiAlias = true;
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(size.width, size.height),
-          paint,
-        );
+        canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
         canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);
     }
   }

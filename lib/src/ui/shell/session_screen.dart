@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../model/chat_state.dart';
+import '../../model/composing.dart';
 import '../../model/history.dart';
 import '../../model/marks.dart';
 import '../../model/profile.dart';
@@ -20,6 +22,7 @@ import '../../rust/api/types.dart' hide TextSpan;
 import '../../theme.dart';
 import '../chat/channel_list.dart';
 import '../network/connection_log_dialog.dart';
+import '../platform/background_android.dart';
 import '../chat/composer.dart';
 import '../people/contacts_dialog.dart';
 import '../chat/conversation_tabs.dart';
@@ -193,7 +196,112 @@ class _SessionScreenState extends State<SessionScreen> {
     _composerFocus.requestFocus();
   }
 
+  /// The completion Tab is going through: where the nick starts, who fits, which
+  /// one is in the box, and the box as that left it. Anything else in the box
+  /// means the user has moved on.
+  ({int start, List<String> nicks, int at, TextEditingValue shown})? _tabbing;
+
+  /// Put a nick where one was begun, and the next one on the next press.
+  bool _completeNick({required bool backwards}) {
+    final value = _composer.value;
+    final going = _tabbing;
+    final int start;
+    final List<String> nicks;
+    final int at;
+    if (going != null && going.shown.text == value.text) {
+      start = going.start;
+      nicks = going.nicks;
+      at = (going.at + (backwards ? -1 : 1)) % nicks.length;
+    } else {
+      final conversation = session.active;
+      final caret = value.selection.baseOffset;
+      if (conversation == null || !value.selection.isCollapsed || caret < 1) {
+        return false;
+      }
+      start = value.text.lastIndexOf(RegExp(r'\s'), caret - 1) + 1;
+      if (start >= caret) return false;
+      nicks = nicksStartingWith(
+        conversation,
+        value.text.substring(start, caret),
+      );
+      if (nicks.isEmpty) return false;
+      at = backwards ? nicks.length - 1 : 0;
+    }
+    final end = going != null && going.shown.text == value.text
+        ? going.shown.selection.baseOffset
+        : value.selection.baseOffset;
+    // The way everybody addresses somebody at the start of a line.
+    final nick = '${nicks[at]}${start == 0 ? ': ' : ' '}';
+    final shown = TextEditingValue(
+      text: value.text.replaceRange(start, end, nick),
+      selection: TextSelection.collapsed(offset: start + nick.length),
+    );
+    _composer.value = shown;
+    _tabbing = (start: start, nicks: nicks, at: at, shown: shown);
+    return true;
+  }
+
+  /// Which sent line is in the box, counted from the newest, and its text. Up
+  /// and Down only move through them while it is untouched.
+  ({int back, String text})? _recalled;
+
+  bool _recall({required bool older}) {
+    final name = session.active?.name;
+    if (name == null) return false;
+    final text = _composer.text;
+    final recalled = _recalled?.text == text ? _recalled : null;
+    if (recalled == null && (text.isNotEmpty || !older)) return false;
+    final sent = SentLines.instance.of(session.profileId, name);
+    final back = (recalled?.back ?? -1) + (older ? 1 : -1);
+    // The oldest stays where it is rather than letting the caret jump.
+    if (back >= sent.length) return recalled != null;
+    final line = back < 0 ? '' : sent[sent.length - 1 - back];
+    _composer.value = TextEditingValue(
+      text: line,
+      selection: TextSelection.collapsed(offset: line.length),
+    );
+    _recalled = back < 0 ? null : (back: back, text: line);
+    // What was just put in the box may be a command, and its suggestions would
+    // take the next press of the same key.
+    _dismissed = true;
+    _redrawSuggestions();
+    return true;
+  }
+
   KeyEventResult _onComposerKey(FocusNode node, KeyEvent event) {
+    final result = _onSuggestionKey(node, event);
+    if (result == KeyEventResult.handled || event is KeyUpEvent) return result;
+    final keys = HardwareKeyboard.instance;
+    // Still being composed by an input method, whose keys these are.
+    if (_composer.value.isComposingRangeValid ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed) {
+      return result;
+    }
+    // Sending, wherever the key is. A computer turns Enter into the box's
+    // action by itself; a keyboard on a phone put a line break in the message.
+    if (event is KeyDownEvent &&
+        !keys.isShiftPressed &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      unawaited(_submit());
+      return KeyEventResult.handled;
+    }
+    final done = switch (event.logicalKey) {
+      LogicalKeyboardKey.tab => _completeNick(backwards: keys.isShiftPressed),
+      LogicalKeyboardKey.arrowUp when !keys.isShiftPressed => _recall(
+        older: true,
+      ),
+      LogicalKeyboardKey.arrowDown when !keys.isShiftPressed => _recall(
+        older: false,
+      ),
+      _ => false,
+    };
+    return done ? KeyEventResult.handled : result;
+  }
+
+  KeyEventResult _onSuggestionKey(FocusNode node, KeyEvent event) {
     // Escape backs out of a reply before it does anything else: it is the
     // most recent thing the user chose, so it is the first thing to undo.
     if (event is KeyDownEvent &&
@@ -337,7 +445,7 @@ class _SessionScreenState extends State<SessionScreen> {
   /// Who someone is: what the server says, what you wrote about them, and
   /// what you can do about them.
   void _showPerson(String nick) {
-    PersonSheet.show(context, session: session, nick: nick);
+    unawaited(PersonSheet.show(context, session: session, nick: nick));
   }
 
   /// Reply to [line]: remember it, show it above the composer, and put the
@@ -413,7 +521,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _matches = matches;
       _match = matches.length - 1;
     });
-    if (matches.isNotEmpty) _view.reveal(matches.last);
+    if (matches.isNotEmpty) unawaited(_view.reveal(matches.last));
 
     _searchDebounce?.cancel();
     if (!MessageHistory.instance.enabled) return;
@@ -443,7 +551,7 @@ class _SessionScreenState extends State<SessionScreen> {
     setState(() {
       _match = (_match + by).clamp(0, _matches.length - 1);
     });
-    _view.reveal(_matches[_match]);
+    unawaited(_view.reveal(_matches[_match]));
   }
 
   /// Open the scrollback at a line from further back than it reaches.
@@ -515,15 +623,17 @@ class _SessionScreenState extends State<SessionScreen> {
   void _cyclePins(List<store.Mark> pins) {
     if (pins.isEmpty) return;
     final index = _pin.clamp(0, pins.length - 1);
-    _openMark(pins[pins.length - 1 - index]);
+    unawaited(_openMark(pins[pins.length - 1 - index]));
     setState(() => _pin = (index + 1) % pins.length);
   }
 
   void _openSaved() {
-    SavedMessagesDialog.show(
-      context,
-      profileId: session.profileId,
-      onOpen: _openMark,
+    unawaited(
+      SavedMessagesDialog.show(
+        context,
+        profileId: session.profileId,
+        onOpen: _openMark,
+      ),
     );
   }
 
@@ -556,6 +666,7 @@ class _SessionScreenState extends State<SessionScreen> {
     _composer.clear();
     final message = _replyLine?.message;
     final excerpt = _replying?.excerpt;
+    final replying = _replying;
     if (_replying != null) setState(() => _replying = null);
     // Sent is no longer a draft, here or on disk.
     final active = session.active;
@@ -573,14 +684,50 @@ class _SessionScreenState extends State<SessionScreen> {
               excerpt: excerpt ?? message.spans.map((s) => s.text).join(),
             ),
     );
+    if (error == null && active != null) {
+      SentLines.instance.add(session.profileId, active.name, text);
+    }
     if (!mounted) return;
+    if (error != null) _giveBack(text, active?.name, replying);
     // A rejected command is the user's own typing coming back at them, so it
     // is an error rather than a warning — but it still goes through the
     // classifier, because `submit` also relays failures from the core.
-    session.raiseNotice(error == null ? null : noticeForFailure(error));
+    // Something sent clears what the last attempt had to say, but not a notice
+    // still waiting for an answer: an invitation has nothing to do with it.
+    if (error != null) {
+      session.raiseNotice(noticeForFailure(error));
+    } else if (session.notice?.action == null) {
+      session.raiseNotice(null);
+    }
     // Keep the caret where the user is typing — losing focus after a command
     // means reaching for the mouse to say the next thing.
     _composerFocus.requestFocus();
+  }
+
+  /// Put back what was typed when it could not be sent.
+  ///
+  /// The box is emptied the moment Enter is pressed, so without this a message
+  /// written while the connection was down was gone, along with the reply it was.
+  /// If they have moved to another conversation it is left as that one's draft.
+  /// Never over something typed since.
+  void _giveBack(
+    String text,
+    String? name,
+    ({String conversation, ChatLine line, String? excerpt})? replying,
+  ) {
+    if (session.active?.name == name) {
+      if (_composer.text.isNotEmpty) return;
+      _composer.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      if (replying != null) setState(() => _replying = replying);
+    } else if (name != null) {
+      final states = ConversationStates.instance;
+      if ((states.draftOf(session.profileId, name) ?? '').isEmpty) {
+        states.setDraft(session.profileId, name, text);
+      }
+    }
   }
 
   void _select(String name) {
@@ -608,7 +755,9 @@ class _SessionScreenState extends State<SessionScreen> {
   /// already closed itself, and there is no member drawer to close behind it.
   void _openContacts() {
     if (!context.layout.channelsPinned) Navigator.of(context).maybePop();
-    ContactsDialog.show(context, session, onOpenChat: session.openDirect);
+    unawaited(
+      ContactsDialog.show(context, session, onOpenChat: session.openDirect),
+    );
   }
 
   /// Change the text of one of the user's own messages.
@@ -674,7 +823,7 @@ class _SessionScreenState extends State<SessionScreen> {
   /// two things stacked over the conversation.
   void _browseChannels() {
     if (!context.layout.channelsPinned) Navigator.of(context).maybePop();
-    ChannelBrowserDialog.show(context, session);
+    unawaited(ChannelBrowserDialog.show(context, session));
   }
 
   /// Whether the member list is currently sitting beside the conversation.
@@ -771,6 +920,40 @@ class _SessionScreenState extends State<SessionScreen> {
     }
   }
 
+  /// Ask what to do with a received file, on a phone.
+  ///
+  /// A question and then the system's own chooser, so that a tap on a message is
+  /// never what opens something a stranger sent.
+  Future<void> _handOverFile(FileTransfer transfer, Offset at) async {
+    final path = transfer.path;
+    if (path == null) return;
+    final open = await showPointerMenu<bool>(
+      context,
+      at: at,
+      items: [
+        if (mayOfferToOpen(transfer.filename))
+          const PopupMenuItem(
+            value: true,
+            child: MenuRow(icon: Icons.open_in_new, label: 'Open with…'),
+          ),
+        const PopupMenuItem(
+          value: false,
+          child: MenuRow(icon: Icons.share_outlined, label: 'Share or save…'),
+        ),
+      ],
+    );
+    if (open == null || !mounted) return;
+    final asked = await handOverFile(path, open: open);
+    if (!asked && mounted) {
+      session.raiseNotice(
+        const Notice.error(
+          'Could not hand the file over',
+          detail: 'It may have been deleted, or no app here takes such a file.',
+        ),
+      );
+    }
+  }
+
   /// Take up an offer, into the folder [receivedFilesDirectory] chooses: a
   /// `ddIRC` folder of its own inside Downloads on a computer, and the app's
   /// private storage on a phone.
@@ -805,7 +988,13 @@ class _SessionScreenState extends State<SessionScreen> {
   void _openChannelSettings([Conversation? conversation]) {
     final target = conversation ?? session.active;
     if (target == null) return;
-    ChannelSettingsDialog.show(context, session: session, conversation: target);
+    unawaited(
+      ChannelSettingsDialog.show(
+        context,
+        session: session,
+        conversation: target,
+      ),
+    );
   }
 
   void _openServerSettings() =>
@@ -820,7 +1009,7 @@ class _SessionScreenState extends State<SessionScreen> {
   void _openNetworkEditor() {
     final profile = ProfileScope.of(context).byId(session.profileId);
     if (profile == null) return;
-    ProfileEditorDialog.show(context, profile: profile);
+    unawaited(ProfileEditorDialog.show(context, profile: profile));
   }
 
   @override
@@ -1055,7 +1244,11 @@ class _SessionScreenState extends State<SessionScreen> {
                       onAcceptFile: _acceptTransfer,
                       onCancelFile: (transfer) =>
                           session.cancelTransfer(transfer.id),
-                      onRevealFile: canRevealFiles ? _revealFile : null,
+                      onRevealFile: canRevealFiles
+                          ? (transfer, _) => _revealFile(transfer)
+                          : canHandOverFiles
+                          ? _handOverFile
+                          : null,
                       proxyBlocksReverseOffers: session.usesProxy,
                     ),
             ),
@@ -1295,7 +1488,10 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final unread = session.totalUnread;
+    // Every network's, not only this one's. With the list of networks behind
+    // the same button, this dot is all a phone shows of the others.
+    final unread =
+        WorkspaceScope.maybeOf(context)?.unreadAnywhere ?? session.totalUnread;
 
     return Container(
       // The gutter is the text's left edge everywhere in this column, so the
@@ -1322,7 +1518,9 @@ class _Header extends StatelessWidget {
                   onPressed: onOpenChannels,
                   icon: const Icon(Icons.menu, size: 20),
                   color: t.muted,
-                  tooltip: 'Channels',
+                  tooltip: unread > 0
+                      ? 'Channels, unread messages'
+                      : 'Channels',
                 ),
                 if (unread > 0)
                   Padding(
@@ -1372,6 +1570,7 @@ class _Header extends StatelessWidget {
           _SettingsMenu(
             hasChannel: conversation != null,
             channelName: conversation?.name,
+            withPerson: conversation != null && !conversation!.isChannel,
             onChannelSettings: onChannelSettings,
             onServerSettings: onServerSettings,
             onNetworkEditor: onNetworkEditor,
@@ -1401,6 +1600,7 @@ class _SettingsMenu extends StatelessWidget {
   const _SettingsMenu({
     required this.hasChannel,
     required this.channelName,
+    required this.withPerson,
     required this.onChannelSettings,
     required this.onServerSettings,
     required this.onNetworkEditor,
@@ -1414,6 +1614,9 @@ class _SettingsMenu extends StatelessWidget {
   final VoidCallback onSaved;
   final bool hasChannel;
   final String? channelName;
+
+  /// Whether [channelName] is somebody rather than a channel.
+  final bool withPerson;
   final VoidCallback onChannelSettings;
   final VoidCallback onServerSettings;
   final VoidCallback onNetworkEditor;
@@ -1474,9 +1677,11 @@ class _SettingsMenu extends StatelessWidget {
           // the reason is legible: there is no channel to configure.
           enabled: hasChannel,
           child: MenuRow(
-            icon: Icons.tag,
+            icon: withPerson ? Icons.person_outline : Icons.tag,
             label: channelName == null
                 ? 'Channel settings'
+                : withPerson
+                ? 'Chat settings — $channelName'
                 : 'Channel settings — $channelName',
             note: 'Open a channel first',
             enabled: hasChannel,
@@ -2009,6 +2214,12 @@ class _RequestBar extends StatelessWidget {
 ///
 /// Enter picks the highlighted row instead of sending, because a bare command
 /// name with no argument is not a message the server would accept anyway.
+/// Whether there is sure to be a keyboard with arrows and an Escape on it.
+bool get _hasKeys => switch (defaultTargetPlatform) {
+  TargetPlatform.android || TargetPlatform.iOS => false,
+  _ => true,
+};
+
 class _CommandSuggestions extends StatelessWidget {
   const _CommandSuggestions({
     required this.commands,
@@ -2025,6 +2236,11 @@ class _CommandSuggestions extends StatelessWidget {
     final t = context.tokens;
     final g = context.layout.gutter;
     if (commands.isEmpty) return const Reveal();
+    final room =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    // The header, the tabs and the message box have to fit as well.
+    final short = room < 500;
 
     return Reveal(
       child: DecoratedBox(
@@ -2038,19 +2254,36 @@ class _CommandSuggestions extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (i, command) in commands.indexed)
-              _SuggestionRow(
-                command: command,
-                highlighted: i == highlighted.clamp(0, commands.length - 1),
-                onTap: () => onPick(command),
+            // At most a share of what is left above the keyboard. With large
+            // text, or a phone on its side, all of them together are taller than
+            // the screen.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: room * (short ? 0.25 : 0.4),
               ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(g, 4, g, 7),
-              child: Text(
-                '↑↓ to choose · Tab or Enter to complete · Esc to dismiss',
-                style: TextStyle(color: t.faint, fontSize: 10.5),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (i, command) in commands.indexed)
+                      _SuggestionRow(
+                        command: command,
+                        highlighted:
+                            i == highlighted.clamp(0, commands.length - 1),
+                        onTap: () => onPick(command),
+                      ),
+                  ],
+                ),
               ),
             ),
+            if (!short && _hasKeys)
+              Padding(
+                padding: EdgeInsets.fromLTRB(g, 4, g, 7),
+                child: Text(
+                  '↑↓ to choose · Tab or Enter to complete · Esc to dismiss',
+                  style: TextStyle(color: t.faint, fontSize: 10.5),
+                ),
+              ),
           ],
         ),
       ),
@@ -2075,6 +2308,12 @@ class _SuggestionRow extends StatelessWidget {
     // Less the two points the selection rule takes, so the command name
     // starts on the same line as the messages above it either way.
     final g = context.layout.gutter;
+    if (highlighted) {
+      // The arrow keys can move past the end of what fits.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) Scrollable.ensureVisible(context);
+      });
+    }
     return Touchable(
       onTap: onTap,
       builder: (context, touch) => AnimatedContainer(
@@ -2103,9 +2342,17 @@ class _SuggestionRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 7),
-            Text(
-              command.usage,
-              style: TextStyle(color: t.faint, fontSize: 11.5),
+            // Held to a share of the row rather than flexible, which would keep
+            // the room it does not use from the description.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.35,
+              ),
+              child: Text(
+                command.usage,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: t.faint, fontSize: 11.5),
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(

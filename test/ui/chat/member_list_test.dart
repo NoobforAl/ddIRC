@@ -72,6 +72,42 @@ double _opacityOf(WidgetTester tester, String nick) {
 }
 
 void main() {
+  testWidgets(
+    'a row is tall enough for a finger on a phone, and only there',
+    (tester) async {
+      double height() => tester
+          .getSize(
+            find.ancestor(
+              of: find.text('ada'),
+              matching: find.byType(Touchable),
+            ),
+          )
+          .height;
+
+      await _pump(tester, ['ada', 'bob']);
+      expect(height(), greaterThanOrEqualTo(48));
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('rows stay close together under a pointer', (tester) async {
+    await _pump(tester, ['ada', 'bob']);
+    expect(
+      tester
+          .getSize(
+            find.ancestor(
+              of: find.text('ada'),
+              matching: find.byType(Touchable),
+            ),
+          )
+          .height,
+      lessThan(40),
+    );
+  }, variant: TargetPlatformVariant.desktop());
+
   testWidgets('shows the people already here at full strength', (tester) async {
     await _pump(tester, ['ada', 'grace']);
     expect(_opacityOf(tester, 'ada'), 1);

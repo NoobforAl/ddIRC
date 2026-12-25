@@ -43,28 +43,28 @@ fn end_of_sub_blocks(bytes: &[u8], mut i: usize) -> Result<usize, StripError> {
 }
 
 pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
-    if bytes.len() <= HEADER {
-        return Err(StripError::malformed(KIND, "truncated header"));
-    }
+    let packed = match bytes.get(10) {
+        Some(packed) if bytes.len() > HEADER => *packed,
+        _ => return Err(StripError::malformed(KIND, "truncated header")),
+    };
 
     let mut out = Vec::with_capacity(bytes.len());
     let mut removed = Vec::new();
 
     // The screen descriptor's packed field says whether a global colour table
     // follows, and how big it is: 3 * 2^(n+1) bytes.
-    let packed = bytes[10];
     let mut i = HEADER;
     if packed & 0b1000_0000 != 0 {
         let size = 3 * (1usize << ((packed & 0b0000_0111) + 1));
         i += size;
-        if i > bytes.len() {
-            return Err(StripError::malformed(
-                KIND,
-                "colour table runs past the end",
-            ));
-        }
     }
-    out.extend_from_slice(&bytes[..i]);
+    let Some(header) = bytes.get(..i) else {
+        return Err(StripError::malformed(
+            KIND,
+            "colour table runs past the end",
+        ));
+    };
+    out.extend_from_slice(header);
 
     loop {
         let Some(&block) = bytes.get(i) else {
@@ -107,7 +107,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
                         bytes: end - i,
                     });
                 } else {
-                    out.extend_from_slice(&bytes[i..end]);
+                    out.extend_from_slice(bytes.get(i..end).unwrap_or_default());
                 }
                 i = end;
             }
@@ -127,7 +127,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
                     return Err(StripError::malformed(KIND, "truncated image data"));
                 }
                 let end = end_of_sub_blocks(bytes, data + 1)?;
-                out.extend_from_slice(&bytes[i..end]);
+                out.extend_from_slice(bytes.get(i..end).unwrap_or_default());
                 i = end;
             }
 

@@ -317,10 +317,10 @@ void main() {
   group('the app settings index', () {
     /// The scopes nested exactly as `main.dart` nests them, because opening a
     /// page builds sections that reach for most of them.
-    Future<AppSettings> pump(WidgetTester tester) async {
+    Future<AppSettings> pump(WidgetTester tester, {TorSettings? using}) async {
       final settings = await AppSettings.load();
       final profiles = await ProfileStore.load();
-      final tor = await TorSettings.load();
+      final tor = using ?? await TorSettings.load();
       final proxies = await ProxySettings.load(tor: tor);
       final workspace = Workspace(
         profiles: profiles,
@@ -391,6 +391,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Staying connected'), findsOneWidget);
       expect(find.textContaining('Not staying connected'), findsNothing);
+    });
+
+    testWidgets('says Tor is waiting for the network, not that it starts', (
+      tester,
+    ) async {
+      sized(tester, _desktop);
+      SharedPreferences.setMockInitialValues({'proxy.route.v1': 'builtIn'});
+      final hadNetwork = TorSettings.hasNetwork;
+      addTearDown(() => TorSettings.hasNetwork = hadNetwork);
+      TorSettings.hasNetwork = () async => false;
+      final tor = await TorSettings.load();
+      tor.runningForTesting(9050);
+      await pump(tester, using: tor);
+      await tor.checkNetwork();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Built-in Tor (waiting for the network)'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('(starting)'), findsNothing);
     });
 
     testWidgets('and the switch itself is one press away, on that page', (

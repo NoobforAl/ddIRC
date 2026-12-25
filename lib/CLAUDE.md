@@ -69,6 +69,9 @@ tool/make_icons.dart    `make icons` — redraws launcher icons from ui/design/m
     (`import 'dart:async' show unawaited;`), otherwise `await` it;
   - give generics explicitly where inference fails (`_invoke<void>('stop')`);
   - cast `dynamic` (such as a `MethodCall.arguments`) to a real type before use;
+  - over an enum, list the cases instead of writing `default:`, so that adding one is
+    an error where it was forgotten (`no_default_cases`);
+  - say `x! as T`, not `x as T`, when `x` can be null;
   - `make fix` runs `dart fix` and `dart format` for the mechanical ones.
 - **Mind both protocols.** IRC and XMPP share one event type and one command type.
   A name, a message's text or an identity is not always IRC-shaped (a JID is not a

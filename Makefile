@@ -423,8 +423,12 @@ check-iscc:
 	fi
 
 # Needs `flutter` on PATH: the generator shells out to it by name.
+#
+# RUSTC_BOOTSTRAP because it reads the Rust API through `cargo expand`, which uses
+# a compiler flag that a stable toolchain refuses otherwise. For this command
+# only: nothing that ships is built with it.
 codegen:
-	PATH="$(dir $(FLUTTER)):$$PATH" flutter_rust_bridge_codegen generate
+	RUSTC_BOOTSTRAP=1 PATH="$(dir $(FLUTTER)):$$PATH" flutter_rust_bridge_codegen generate
 
 ## Redraw every launcher icon from the mark's spec.
 #
@@ -561,7 +565,7 @@ dev-xmpp:
 	done
 	@sh dev/xmpp/wait-ready.sh
 	@echo ""
-	@echo "XMPP on 127.0.0.1:5223 (TLS from the first byte), domain: localhost"
+	@echo "XMPP on 127.0.0.1:$${XMPP_PORT:-5223} (TLS from the first byte), domain: localhost"
 	@echo "  alice@localhost / bob@localhost   password: hunter2"
 	@echo "  rooms: anything@conference.localhost"
 	@echo "  certificate to trust: dev/xmpp/certs/localhost.crt"

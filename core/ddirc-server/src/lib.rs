@@ -48,7 +48,7 @@ use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::{broadcast, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 pub mod admin;
 pub mod identity;
@@ -136,7 +136,7 @@ impl LocalServer {
                 port: config.port,
                 source,
             })?;
-        let port = v4.local_addr().map(|a| a.port()).unwrap_or(config.port);
+        let port = v4.local_addr().map_or(config.port, |a| a.port());
 
         // The same port on IPv6, so that `localhost` works whichever way it
         // resolves. Not fatal if it fails: a machine with IPv6 turned off is
@@ -195,6 +195,10 @@ impl LocalServer {
 
         let accept = tokio::spawn(async move {
             let mut next: ClientId = 1;
+            // Owned here, so that they end when this does. Left to themselves
+            // they outlived a server that had been switched off, and `stop`
+            // waited for every client to leave of its own accord.
+            let mut sessions = JoinSet::new();
             loop {
                 let accepted = tokio::select! {
                     // Biased so shutdown wins a tie. Otherwise a server being
@@ -203,13 +207,15 @@ impl LocalServer {
                     _ = &mut shutdown_rx => break,
                     result = v4.accept() => result,
                     result = accept_from(v6.as_ref()) => result,
+                    // Collected as they finish, or the set would only grow.
+                    Some(_) = sessions.join_next() => continue,
                 };
 
                 match accepted {
                     Ok((socket, _)) => {
                         let id = next;
                         next += 1;
-                        tokio::spawn(session::serve(
+                        sessions.spawn(session::serve(
                             id,
                             socket,
                             acceptor.clone(),
@@ -252,7 +258,7 @@ impl LocalServer {
         self.handle.clone()
     }
 
-    /// Stop accepting, and wait until it has.
+    /// Stop accepting, disconnect everybody, and wait until that is done.
     pub async fn stop(mut self) {
         self.signal();
         for task in std::mem::take(&mut self.tasks) {

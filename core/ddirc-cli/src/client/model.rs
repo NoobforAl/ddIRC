@@ -338,7 +338,7 @@ impl App {
             }
 
             IrcEvent::Registered { nick, network, .. } => {
-                self.nick = nick.clone();
+                self.nick.clone_from(&nick);
                 if network.is_some() {
                     self.network = network;
                 }
@@ -391,6 +391,12 @@ impl App {
                     );
                 }
             }
+            IrcEvent::Invited { channel, by } => {
+                self.buffers[0].push(Line::system(
+                    LineKind::Info,
+                    format!("{by} invites you to {channel}: /join {channel}"),
+                ));
+            }
             IrcEvent::Quit {
                 channel,
                 nick,
@@ -412,7 +418,7 @@ impl App {
                 is_self,
             } => {
                 if is_self {
-                    self.nick = new.clone();
+                    self.nick.clone_from(&new);
                 }
                 self.line_in(
                     &channel,
@@ -653,8 +659,8 @@ impl App {
             KeyCode::Enter => return self.submit(),
             KeyCode::Esc => self.input.reset(),
             KeyCode::Tab => self.complete(),
-            KeyCode::PageUp => self.scroll(PAGE as isize),
-            KeyCode::PageDown => self.scroll(-(PAGE as isize)),
+            KeyCode::PageUp => self.scroll(PAGE.cast_signed()),
+            KeyCode::PageDown => self.scroll(-PAGE.cast_signed()),
             KeyCode::Up => self.history_step(true),
             KeyCode::Down => self.history_step(false),
             KeyCode::Char('n') if ctrl => self.step(true),
@@ -681,7 +687,7 @@ impl App {
                 KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
                 KeyCode::PageUp => *selected = selected.saturating_sub(PAGE),
                 KeyCode::PageDown => {
-                    *selected = (*selected + PAGE).min(items.len().saturating_sub(1))
+                    *selected = (*selected + PAGE).min(items.len().saturating_sub(1));
                 }
                 KeyCode::Home => *selected = 0,
                 KeyCode::End => *selected = items.len().saturating_sub(1),
@@ -807,7 +813,7 @@ impl App {
         let buffer = self.buffer_mut();
         let max = buffer.lines.len().saturating_sub(1);
         buffer.scroll = if by >= 0 {
-            (buffer.scroll + by as usize).min(max)
+            (buffer.scroll + by.unsigned_abs()).min(max)
         } else {
             buffer.scroll.saturating_sub(by.unsigned_abs())
         };

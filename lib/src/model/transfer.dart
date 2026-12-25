@@ -368,6 +368,20 @@ String receivedFilesWhere({TargetPlatform? platform}) =>
 /// Whether a computer's file manager can be asked to show a file.
 bool get canRevealFiles => _isDesktop(defaultTargetPlatform);
 
+/// Whether a received file can be handed to another app through the system, on a
+/// device whose own files are out of every other app's reach.
+bool get canHandOverFiles =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+/// Whether to offer to open [filename], rather than only to share it.
+///
+/// Not an app to install. "Open" on one is the first step of installing whatever
+/// a stranger sent, and nobody should be one press from that in a chat.
+bool mayOfferToOpen(String filename) => !RegExp(
+  r'\.(apk|apks|apkm|xapk|aab)$',
+  caseSensitive: false,
+).hasMatch(filename.trimRight());
+
 /// Where [path] is, in words a person would say: `Downloads\ddIRC` rather than
 /// a full path that scrolls off the card.
 String describeLocation(String path, {String? separator}) {
@@ -405,7 +419,9 @@ Future<bool> revealInFileManager(String path) async {
       case TargetPlatform.linux:
         await Process.run('xdg-open', [File(path).parent.path]);
         return true;
-      default:
+      case TargetPlatform.android:
+      case TargetPlatform.iOS:
+      case TargetPlatform.fuchsia:
         return false;
     }
   } catch (_) {

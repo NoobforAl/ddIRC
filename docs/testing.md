@@ -79,6 +79,11 @@ make test-integration-xmpp  # the end-to-end suite, against it
 make dev-xmpp-stop
 ```
 
+If the server is healthy but nothing answers on 5223, Windows may have reserved
+that port (`netsh int ipv4 show excludedportrange protocol=tcp`; the ranges change
+with a reboot). Move the host side, for both commands:
+`XMPP_PORT=15223 make dev-xmpp`, `XMPP_PORT=15223 make test-integration-xmpp`.
+
 The same idea as the IRC server above, for the other protocol. It is ejabberd in
 its stock configuration with only a self-signed certificate mounted, listening
 for TLS from the first byte on loopback and nowhere else. The tests trust

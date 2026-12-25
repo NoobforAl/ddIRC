@@ -19,7 +19,8 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 
 use crate::api::types::{
-    Availability, CleanOutcome, IrcEvent, ProbeReport, ReplyRef, ServerConfig, XmppConfig,
+    Availability, CleanOutcome, ConnectionRoute, IrcEvent, ProbeReport, ReplyRef, ServerConfig,
+    XmppConfig,
 };
 use crate::frb_generated::StreamSink;
 
@@ -27,6 +28,11 @@ use crate::frb_generated::StreamSink;
 ///
 /// Owned here rather than by the core so the core stays usable from any host —
 /// the CLI harness supplies its own runtime via `#[tokio::main]`.
+#[allow(
+    clippy::expect_used,
+    reason = "without threads there is no app to carry on with, and a panic here reaches Dart as \
+              an error it shows"
+)]
 pub(crate) fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
@@ -61,7 +67,9 @@ fn with_connection<T>(
     id: u64,
     f: impl FnOnce(&mut Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut guard = connections().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = connections()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let connection = guard.get_mut(&id).ok_or("no such connection")?;
     f(connection)
 }
@@ -133,7 +141,7 @@ fn android_dev_ca() -> Option<String> {
 /// test that trusted a different set of roots from the connection it is
 /// standing in for would be answering a question nobody asked.
 fn prepare(config: ServerConfig) -> ddirc_core::api::types::ServerConfig {
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "only a debug build changes it")]
     let mut config: ddirc_core::api::types::ServerConfig = config.into();
     #[cfg(debug_assertions)]
     {
@@ -189,7 +197,7 @@ pub fn connect(config: ServerConfig) -> Result<u64, String> {
 /// Shared by [`connect_xmpp`] and [`test_connection_xmpp`], for the reason
 /// [`prepare`] is shared on the IRC side.
 fn prepare_xmpp(config: XmppConfig) -> ddirc_core::xmpp::config::XmppConfig {
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "only a debug build changes it")]
     let mut config: ddirc_core::xmpp::config::XmppConfig = config.into();
     // The same debug-only extra root as for IRC, for the same reason: a dev
     // server's certificate genuinely verifies rather than verification being
@@ -246,7 +254,7 @@ fn register(handle: ConnectionHandle, events: mpsc::Receiver<CoreEvent>) -> u64 
 
     connections()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(
             id,
             Connection {
@@ -319,6 +327,18 @@ pub fn list_channels(id: u64) -> Result<(), String> {
 
 pub fn part(id: u64, channel: String, reason: Option<String>) -> Result<(), String> {
     send(id, ClientCommand::Part { channel, reason })
+}
+
+/// Remove someone from a channel. Whether we may is the server's decision.
+pub fn kick(id: u64, channel: String, nick: String, reason: Option<String>) -> Result<(), String> {
+    send(
+        id,
+        ClientCommand::Kick {
+            channel,
+            nick,
+            reason,
+        },
+    )
 }
 
 pub fn send_message(id: u64, target: String, text: String) -> Result<(), String> {
@@ -466,6 +486,15 @@ pub fn reconnect(id: u64) -> Result<(), String> {
     send(id, ClientCommand::Reconnect)
 }
 
+/// Change which way a connection leaves this machine, or hold it.
+///
+/// The connection is dropped and made again the new way, and its id and
+/// scrollback survive. Ignored when it changes nothing, so it is safe to call
+/// on every settings change.
+pub fn set_route(id: u64, route: ConnectionRoute) -> Result<(), String> {
+    send(id, ClientCommand::SetRoute(route.into()))
+}
+
 /// Disconnect and release the connection.
 ///
 /// Idempotent: disconnecting an unknown or already-closed connection succeeds,
@@ -473,7 +502,7 @@ pub fn reconnect(id: u64) -> Result<(), String> {
 pub fn disconnect(id: u64, reason: Option<String>) -> Result<(), String> {
     let connection = connections()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&id);
 
     let Some(connection) = connection else {

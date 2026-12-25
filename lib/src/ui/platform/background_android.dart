@@ -113,6 +113,27 @@ Future<void> requestBatteryOptimizationExemption({
   }
 }
 
+/// Ask Android which app should open the received file at [path], or offer to
+/// share it. See `ReceivedFiles.kt`.
+///
+/// False when nothing could be asked.
+Future<bool> handOverFile(
+  String path, {
+  required bool open,
+  MethodChannel channel = backgroundChannel,
+}) async {
+  try {
+    return await channel.invokeMethod<bool>('handOverFile', {
+          'path': path,
+          'open': open,
+        }) ??
+        false;
+  } catch (e) {
+    debugPrint('could not hand a received file over: $e');
+    return false;
+  }
+}
+
 /// Staying connected on Android, where the process is not ours to keep.
 ///
 /// Nothing here holds a connection. As on desktop, the connections live in the
@@ -250,7 +271,7 @@ class ForegroundService implements BackgroundKeeper {
     final wanted = settings.runInBackground;
     if (wanted && !_running) {
       await _askAboutNotifications();
-      _status = connectionSummary(workspace.sessions.length);
+      _status = connectionSummary(workspace.onlineCount);
       await _invoke<void>('start', {'status': _status});
       _running = true;
     } else if (!wanted && _running) {
@@ -263,7 +284,7 @@ class ForegroundService implements BackgroundKeeper {
   }
 
   Future<void> _refreshStatus() async {
-    final text = connectionSummary(workspace.sessions.length);
+    final text = connectionSummary(workspace.onlineCount);
     if (text == _status) return;
     _status = text;
     await _invoke<void>('update', {'status': text});

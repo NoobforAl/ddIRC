@@ -41,12 +41,14 @@ class PersonSheet extends StatefulWidget {
 }
 
 class _PersonSheetState extends State<PersonSheet> {
-  late final Future<WhoisInfo?> _whois;
+  /// What the server says about them. There is no such question in XMPP, and
+  /// asking left the sheet waiting fifteen seconds to say nobody had answered.
+  late final Future<WhoisInfo?>? _whois;
 
   @override
   void initState() {
     super.initState();
-    _whois = widget.session.whois(widget.nick);
+    _whois = widget.session.isXmpp ? null : widget.session.whois(widget.nick);
   }
 
   /// Channels this session is in where [nick] is too.
@@ -90,89 +92,95 @@ class _PersonSheetState extends State<PersonSheet> {
                 child: Center(child: Avatar(card: card, size: 56)),
               ),
             if (card?.note case final note?) SettingsNote(text: note),
-            SettingsSection(
-              label: 'On the server',
-              children: [
-                FutureBuilder<WhoisInfo?>(
-                  future: _whois,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: color,
+            if (_whois != null)
+              SettingsSection(
+                label: 'On the server',
+                children: [
+                  FutureBuilder<WhoisInfo?>(
+                    future: _whois,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: color,
+                                ),
                               ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Asking the server…',
+                                style: TextStyle(
+                                  color: t.muted,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      final whois = snapshot.data;
+                      if (whois == null) {
+                        return const SettingsNote(
+                          text: 'The server did not answer.',
+                        );
+                      }
+                      if (!whois.found) {
+                        return SettingsNote(
+                          text:
+                              '$nick is not online on this network right now.',
+                        );
+                      }
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (whois.realname case final name?
+                              when name.trim().isNotEmpty)
+                            SettingsReadout(label: 'Real name', value: name),
+                          if (whois.user != null || whois.host != null)
+                            SettingsReadout(
+                              label: 'Address',
+                              value:
+                                  '${whois.user ?? '?'}@${whois.host ?? '?'}',
                             ),
-                            const SizedBox(width: 10),
-                            Text(
-                              'Asking the server…',
-                              style: TextStyle(color: t.muted, fontSize: 12.5),
+                          if (whois.account case final account?)
+                            SettingsReadout(label: 'Account', value: account),
+                          if (whois.away case final away?)
+                            SettingsReadout(label: 'Away', value: away),
+                          if (whois.idleSecs case final idle?)
+                            SettingsReadout(
+                              label: 'Idle',
+                              value: _describeIdle(idle.toInt()),
                             ),
-                          ],
-                        ),
-                      );
-                    }
-                    final whois = snapshot.data;
-                    if (whois == null) {
-                      return const SettingsNote(
-                        text: 'The server did not answer.',
-                      );
-                    }
-                    if (!whois.found) {
-                      return SettingsNote(
-                        text: '$nick is not online on this network right now.',
-                      );
-                    }
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (whois.realname case final name?
-                            when name.trim().isNotEmpty)
-                          SettingsReadout(label: 'Real name', value: name),
-                        if (whois.user != null || whois.host != null)
+                          if (whois.server case final server?)
+                            SettingsReadout(label: 'Server', value: server),
                           SettingsReadout(
-                            label: 'Address',
-                            value: '${whois.user ?? '?'}@${whois.host ?? '?'}',
+                            label: 'Connection',
+                            value: whois.secure
+                                ? 'Encrypted (TLS)'
+                                : 'Not reported as encrypted',
                           ),
-                        if (whois.account case final account?)
-                          SettingsReadout(label: 'Account', value: account),
-                        if (whois.away case final away?)
-                          SettingsReadout(label: 'Away', value: away),
-                        if (whois.idleSecs case final idle?)
-                          SettingsReadout(
-                            label: 'Idle',
-                            value: _describeIdle(idle.toInt()),
-                          ),
-                        if (whois.server case final server?)
-                          SettingsReadout(label: 'Server', value: server),
-                        SettingsReadout(
-                          label: 'Connection',
-                          value: whois.secure
-                              ? 'Encrypted (TLS)'
-                              : 'Not reported as encrypted',
-                        ),
-                        if (whois.operator_)
-                          const SettingsReadout(
-                            label: 'Role',
-                            value: 'Network operator',
-                          ),
-                        if (whois.channels.isNotEmpty)
-                          SettingsReadout(
-                            label: 'Channels',
-                            value: whois.channels.join(' '),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              ],
-            ),
+                          if (whois.operator_)
+                            const SettingsReadout(
+                              label: 'Role',
+                              value: 'Network operator',
+                            ),
+                          if (whois.channels.isNotEmpty)
+                            SettingsReadout(
+                              label: 'Channels',
+                              value: whois.channels.join(' '),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
             if (shared.isNotEmpty)
               SettingsSection(
                 label: 'Channels you share',

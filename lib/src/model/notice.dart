@@ -38,7 +38,7 @@ enum NoticeLevel {
 /// One thing to tell the user, with what to do about it.
 @immutable
 class Notice {
-  const Notice(this.level, this.message, {this.detail});
+  const Notice(this.level, this.message, {this.detail, this.action});
 
   const Notice.error(String message, {String? detail})
     : this(NoticeLevel.error, message, detail: detail);
@@ -46,8 +46,11 @@ class Notice {
   const Notice.warning(String message, {String? detail})
     : this(NoticeLevel.warning, message, detail: detail);
 
-  const Notice.info(String message, {String? detail})
-    : this(NoticeLevel.info, message, detail: detail);
+  const Notice.info(
+    String message, {
+    String? detail,
+    (String, void Function())? action,
+  }) : this(NoticeLevel.info, message, detail: detail, action: action);
 
   final NoticeLevel level;
 
@@ -59,6 +62,10 @@ class Notice {
   /// strength, the suggestion underneath it — rather than running the two
   /// together into a sentence nobody finishes reading.
   final String? detail;
+
+  /// The one thing that can be done about it from here: what to call it, and
+  /// the doing. Not part of what makes two notices the same.
+  final (String, void Function())? action;
 
   @override
   bool operator ==(Object other) =>

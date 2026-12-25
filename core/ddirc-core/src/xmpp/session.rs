@@ -420,7 +420,9 @@ impl Session {
                 fx.error("That is not available over XMPP yet.");
             }
             // The connection's own business, handled where the connection is.
-            ClientCommand::Reconnect | ClientCommand::Disconnect { .. } => {}
+            ClientCommand::Reconnect
+            | ClientCommand::Disconnect { .. }
+            | ClientCommand::SetRoute(_) => {}
         }
         fx
     }
@@ -536,7 +538,7 @@ impl Session {
             fx.error("A nickname cannot be empty.");
             return;
         }
-        self.default_nick = nick.clone();
+        self.default_nick.clone_from(&nick);
         let joined: Vec<BareJid> = self
             .rooms
             .values()
@@ -691,7 +693,7 @@ impl Session {
                 // about us, is answered; everything else is declined in the
                 // way that says nothing either.
                 let reply = if payload.is("ping", NS_PING) {
-                    Iq::empty_result(from.clone().unwrap_or_else(|| self.server()), id)
+                    Iq::empty_result(from.unwrap_or_else(|| self.server()), id)
                 } else {
                     let error = StanzaError::new(
                         ErrorType::Cancel,
@@ -1049,10 +1051,8 @@ impl Session {
 
         let occupant = Occupant {
             nick: nick.clone(),
-            affiliation: item
-                .map(|i| i.affiliation.clone())
-                .unwrap_or(Affiliation::None),
-            role: item.map(|i| i.role.clone()).unwrap_or(Role::None),
+            affiliation: item.map_or(Affiliation::None, |i| i.affiliation.clone()),
+            role: item.map_or(Role::None, |i| i.role.clone()),
             away: matches!(presence.show, Some(Show::Away | Show::Xa | Show::Dnd)),
         };
         let view = occupant.view();
@@ -1069,7 +1069,7 @@ impl Session {
 
         if let Some(old) = old_nick {
             if room.is_self(&old) {
-                room.nick = nick.clone();
+                room.nick.clone_from(&nick);
             }
             self.index.rename_author(&channel, &old, &nick);
             fx.event(IrcEvent::NickChanged {
@@ -1091,7 +1091,7 @@ impl Session {
             // us, so our own presence is the end of the list.
             if is_self {
                 room.joined = true;
-                room.nick = nick.clone();
+                room.nick.clone_from(&nick);
                 // A room we have shown messages from before, rejoined: whatever
                 // was said while we were gone is in its archive.
                 let resume_from = room.last_id.clone();
@@ -1163,8 +1163,7 @@ impl Session {
             "Could not join {name}: {}.",
             condition
                 .as_ref()
-                .map(describe)
-                .unwrap_or_else(|| "the room refused".to_owned())
+                .map_or_else(|| "the room refused".to_owned(), describe)
         ));
         fx.event(IrcEvent::Parted {
             channel: name,
@@ -1186,10 +1185,10 @@ impl Session {
             MessageType::Groupchat => self.on_groupchat(&from, message, fx),
             MessageType::Error => {
                 let who = from.to_bare().to_string();
-                let reason = message
-                    .extract_valid_payload::<StanzaError>()
-                    .map(|e| describe(&e.defined_condition))
-                    .unwrap_or_else(|| "it was not delivered".to_owned());
+                let reason = message.extract_valid_payload::<StanzaError>().map_or_else(
+                    || "it was not delivered".to_owned(),
+                    |e| describe(&e.defined_condition),
+                );
                 fx.error(format!("Message to {who} failed: {reason}."));
             }
             MessageType::Chat | MessageType::Normal => self.on_chat(&from, &mut message, fx),

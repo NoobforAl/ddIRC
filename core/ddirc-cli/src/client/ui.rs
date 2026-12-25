@@ -26,7 +26,7 @@ const WINDOWS_MIN_WIDTH: u16 = 46;
 const WINDOWS_WIDTH: u16 = 22;
 const MEMBERS_WIDTH: u16 = 20;
 
-pub fn draw(frame: &mut Frame, app: &App) {
+pub fn draw(frame: &mut Frame<'_>, app: &App) {
     let [main, input, status] = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(3),
@@ -74,8 +74,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
 // ------------------------------------------------------------------- windows
 
-fn draw_windows(frame: &mut Frame, area: Rect, app: &App) {
-    let items: Vec<ListItem> = app
+fn draw_windows(frame: &mut Frame<'_>, area: Rect, app: &App) {
+    let items: Vec<ListItem<'_>> = app
         .buffers
         .iter()
         .enumerate()
@@ -108,8 +108,8 @@ fn draw_windows(frame: &mut Frame, area: Rect, app: &App) {
 
 // ------------------------------------------------------------------ members
 
-fn draw_members(frame: &mut Frame, area: Rect, buffer: &Buffer) {
-    let items: Vec<ListItem> = buffer
+fn draw_members(frame: &mut Frame<'_>, area: Rect, buffer: &Buffer) {
+    let items: Vec<ListItem<'_>> = buffer
         .members
         .iter()
         .map(|m| {
@@ -136,14 +136,14 @@ fn draw_members(frame: &mut Frame, area: Rect, buffer: &Buffer) {
 
 // ------------------------------------------------------------- conversation
 
-fn draw_conversation(frame: &mut Frame, area: Rect, buffer: &Buffer) {
+fn draw_conversation(frame: &mut Frame<'_>, area: Rect, buffer: &Buffer) {
     let title = match (&buffer.kind, &buffer.topic) {
         (_, Some(topic)) => Row::from(vec![
             Span::styled(format!(" {} ", buffer.name), bold()),
             Span::styled(
                 clip(
                     topic,
-                    area.width.saturating_sub(buffer.name.len() as u16 + 6) as usize,
+                    (area.width as usize).saturating_sub(buffer.name.len() + 6),
                 ),
                 dim(),
             ),
@@ -396,7 +396,7 @@ fn nick_color(nick: &str) -> Color {
 
 // -------------------------------------------------------------- input, status
 
-fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_input(frame: &mut Frame<'_>, area: Rect, app: &App) {
     // The window you are in is where a line goes, so it is the label; the
     // server window is nowhere, and its placeholder says how to get somewhere.
     let (label, placeholder) = match app.target() {
@@ -413,7 +413,7 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App) {
     composer::render(frame, area, &composer, app.popup.is_none());
 }
 
-fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_status(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let (dot, label) = match &app.status {
         ConnectionStatus::Connected => (Color::Green, "connected".to_owned()),
         ConnectionStatus::Connecting => (Color::Yellow, "connecting…".to_owned()),
@@ -435,10 +435,11 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(" ● ", Style::new().fg(dot)),
         Span::raw(format!("{label} · {network} · {}", app.nick)),
     ]);
+    use crate::composer::cells;
     let hints = "F1 help · Ctrl-N/P windows · PgUp/PgDn scroll · Ctrl-C quit ";
     let [l, r] = Layout::horizontal([
         Constraint::Min(10),
-        Constraint::Length((hints.chars().count() as u16).min(area.width.saturating_sub(12))),
+        Constraint::Length(cells(hints.chars().count()).min(area.width.saturating_sub(12))),
     ])
     .areas(area);
     frame.render_widget(Paragraph::new(left), l);
@@ -450,7 +451,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
 
 // ------------------------------------------------------------------- popups
 
-fn draw_help(frame: &mut Frame) {
+fn draw_help(frame: &mut Frame<'_>) {
     let mut lines = vec![Row::styled("Commands", bold()), Row::raw("")];
     lines.extend(help_lines(super::commands::HELP));
     lines.push(Row::raw(""));
@@ -470,7 +471,7 @@ fn draw_help(frame: &mut Frame) {
 }
 
 fn draw_channels(
-    frame: &mut Frame,
+    frame: &mut Frame<'_>,
     items: &[ddirc_core::api::types::ChannelListing],
     selected: usize,
     done: bool,
@@ -481,7 +482,7 @@ fn draw_channels(
     let first = selected.saturating_sub(height.saturating_sub(1));
     let width = (area.width.saturating_sub(10)).clamp(30, 90) as usize;
 
-    let mut lines: Vec<Row> = Vec::new();
+    let mut lines: Vec<Row<'_>> = Vec::new();
     if items.is_empty() {
         lines.push(Row::styled(
             if done {
@@ -517,8 +518,8 @@ fn draw_channels(
     widgets::popup(frame, "Channels", Text::from(lines));
 }
 
-fn draw_whois(frame: &mut Frame, whois: &ddirc_core::api::types::WhoisInfo) {
-    let mut lines: Vec<Row> = Vec::new();
+fn draw_whois(frame: &mut Frame<'_>, whois: &ddirc_core::api::types::WhoisInfo) {
+    let mut lines: Vec<Row<'_>> = Vec::new();
     if !whois.found {
         lines.push(Row::raw(format!("No such nick: {}", whois.nick)));
     } else {

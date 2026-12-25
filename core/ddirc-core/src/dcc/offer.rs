@@ -310,7 +310,7 @@ pub fn safe_filename(name: &str) -> Option<String> {
     if bare.len() > 255 {
         return None;
     }
-    if bare.chars().any(|c| c.is_control()) {
+    if bare.chars().any(char::is_control) {
         return None;
     }
 

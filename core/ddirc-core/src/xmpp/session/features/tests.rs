@@ -871,11 +871,7 @@ fn a_retraction_advances_the_place_to_catch_up_from() {
         ),
     );
     assert_eq!(
-        s.rooms
-            .get(&MUC.parse::<BareJid>().unwrap())
-            .unwrap()
-            .last_id
-            .as_deref(),
+        s.rooms[&MUC.parse::<BareJid>().unwrap()].last_id.as_deref(),
         Some("S2")
     );
 }

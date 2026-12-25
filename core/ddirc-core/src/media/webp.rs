@@ -47,15 +47,18 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
 
         let Some(size) = bytes
             .get(i + 4..i + 8)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(|b| u32::from_le_bytes(b) as usize)
         else {
             return Err(StripError::malformed(KIND, "truncated chunk size"));
         };
 
         // Chunks are padded to an even length, and the pad byte is not counted
         // in the size. Checked because the size is four bytes from the file.
-        let padded = size + (size & 1);
-        let Some(total) = padded.checked_add(8) else {
+        let Some(total) = size
+            .checked_add(size & 1)
+            .and_then(|padded| padded.checked_add(8))
+        else {
             return Err(StripError::malformed(KIND, "impossible chunk size"));
         };
         let Some(chunk) = bytes.get(i..i + total) else {
@@ -63,7 +66,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
         };
 
         if let Some(what) = describe(&kind) {
-            removed.push(Removed { what, bytes: total })
+            removed.push(Removed { what, bytes: total });
         } else {
             let start = payload.len();
             payload.extend_from_slice(chunk);
@@ -83,7 +86,10 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
     // rebuilt around whatever is left.
     let mut out = Vec::with_capacity(HEADER + payload.len());
     out.extend_from_slice(b"RIFF");
-    let length = (payload.len() + 4) as u32;
+    // It never grows, so this is only for a file that was past the limit already.
+    let Ok(length) = u32::try_from(payload.len() + 4) else {
+        return Err(StripError::malformed(KIND, "too large for its container"));
+    };
     out.extend_from_slice(&length.to_le_bytes());
     out.extend_from_slice(b"WEBP");
     out.extend_from_slice(&payload);

@@ -244,11 +244,8 @@ pub fn is_public_address(address: IpAddr) -> bool {
             // IPv4-compatible (::/96) and 6to4 (2002::/16, the address in bits
             // 16-48).
             let embedded = |hi: u16, lo: u16| {
-                IpAddr::V4(std::net::Ipv4Addr::new(
-                    (hi >> 8) as u8,
-                    hi as u8,
-                    (lo >> 8) as u8,
-                    lo as u8,
+                IpAddr::V4(std::net::Ipv4Addr::from_bits(
+                    u32::from(hi) << 16 | u32::from(lo),
                 ))
             };
             if first == 0x64 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
@@ -344,7 +341,7 @@ where
     while sent < size {
         let want = usize::try_from((size - sent).min(CHUNK as u64)).unwrap_or(CHUNK);
         let read = source
-            .read(&mut buffer[..want])
+            .read(buffer.get_mut(..want).unwrap_or_default())
             .await
             .map_err(UploadError::File)?;
         if read == 0 {
@@ -352,7 +349,7 @@ where
             // leaves the server waiting for the rest.
             return Err(UploadError::Changed);
         }
-        send(&mut stream, &buffer[..read]).await?;
+        send(&mut stream, buffer.get(..read).unwrap_or_default()).await?;
         sent += read as u64;
         progress(sent);
     }
@@ -393,7 +390,7 @@ async fn read_status<S: AsyncRead + Unpin>(stream: &mut S) -> Result<u16, Upload
         if n == 0 {
             return Err(UploadError::BadResponse);
         }
-        seen.extend_from_slice(&buffer[..n]);
+        seen.extend_from_slice(buffer.get(..n).unwrap_or_default());
         // More than one head can arrive: a server may say `100 Continue` or
         // `103 Early Hints` before the answer that counts.
         loop {
@@ -804,7 +801,7 @@ mod tests {
 
         let mut last = 0;
         put(client, &slot, &path, body.len() as u64, "image/png", |n| {
-            last = n
+            last = n;
         })
         .await
         .unwrap();

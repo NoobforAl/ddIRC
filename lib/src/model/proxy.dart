@@ -166,6 +166,7 @@ class ProxySettings extends ChangeNotifier {
   static const _kEnabled = 'proxy.enabled';
   static const _kRoute = 'proxy.route.v1';
   static const _kEndpoint = 'proxy.endpoint.v1';
+  static const _kBeforeTor = 'proxy.route.before-tor';
   static const _secretKey = 'proxy.app-default';
 
   final SharedPreferences? _prefs;
@@ -222,6 +223,21 @@ class ProxySettings extends ChangeNotifier {
   /// A proxy is wanted and is not there. Nothing may connect.
   bool get waiting => _route == ProxyRoute.builtIn && active == null;
 
+  /// Tor has a port and cannot carry anything yet.
+  bool get torStarting =>
+      _route == ProxyRoute.builtIn && (_tor?.running ?? false) && !_tor!.usable;
+
+  /// Tor is wanted and running, and this device has no network.
+  bool get torOffline =>
+      _route == ProxyRoute.builtIn && (_tor?.offline ?? false);
+
+  /// Tor is wanted and could not be started.
+  bool get torFailed =>
+      _route == ProxyRoute.builtIn && waiting && _tor?.failure != null;
+
+  /// The user's own proxy is in force and its address could not be read.
+  bool get addressLost => _route == ProxyRoute.manual && _endpoint == null;
+
   static Future<ProxySettings> load({TorSettings? tor}) async {
     SharedPreferences? prefs;
     try {
@@ -258,11 +274,10 @@ class ProxySettings extends ChangeNotifier {
         debugPrint('proxy address could not be read, ignoring it: $e');
       }
     }
-    // A manual route with nothing behind it would fail every connection for a
-    // reason the settings screen does not show. Treat it as off.
-    if (_route == ProxyRoute.manual && _endpoint == null) {
-      _route = ProxyRoute.off;
-    }
+    // A manual route with nothing behind it is left as it is. It used to be
+    // treated as off, which is the one thing it must not be: the user chose a
+    // proxy, the address did not survive on disk, and every network went out
+    // directly without a word. See [addressLost].
   }
 
   /// Switch to the bundled Tor, or away from it.
@@ -271,13 +286,23 @@ class ProxySettings extends ChangeNotifier {
   /// validate — the address is whichever port Tor bound — and running the
   /// address form for a route that has no address would be theatre.
   Future<void> useBuiltIn(bool value) async {
-    _route = value
-        ? ProxyRoute.builtIn
-        // Back to the manual address if there is one, rather than straight to
-        // off: turning Tor off should leave the setting where it was before
-        // Tor, not silently discard a proxy the user configured.
-        : (_endpoint != null ? ProxyRoute.manual : ProxyRoute.off);
+    final before = _route;
+    if (value) {
+      _route = ProxyRoute.builtIn;
+    } else {
+      // Back to where the setting was before Tor: not straight to off, which
+      // would discard a proxy the user configured, and not to the saved address
+      // either if they had stopped using it. With no record - Tor was on before
+      // this was kept - having an address is the best evidence there is.
+      final stored = _prefs?.getString(_kBeforeTor);
+      _route = stored != null
+          ? ProxyRoute.byName(stored)
+          : (_endpoint != null ? ProxyRoute.manual : ProxyRoute.off);
+    }
     notifyListeners();
+    if (value && before != ProxyRoute.builtIn) {
+      await _prefs?.setString(_kBeforeTor, before.name);
+    }
     await _writeRoute();
   }
 
@@ -367,6 +392,51 @@ Future<core.ProxyConfig?> resolveProxy(
   // nothing at all. The app's own IRC server is exactly this case.
   if (isLoopback(profile.host)) return null;
 
+  return _wayOut(profile, settings, profiles);
+}
+
+/// Which way a network should go now, for a connection that may already be up.
+///
+/// [resolveProxy] with the answers it cannot give: "not yet" and "not at all"
+/// are [core.ConnectionRoute_Hold], so that a live connection can be told
+/// either. Adds the proxy for files, which is not always the connection's own.
+Future<core.ConnectionRoute> resolveRoute(
+  Profile profile,
+  ProxySettings settings,
+  ProfileStore profiles,
+) async {
+  final here = isLoopback(profile.host);
+  if (settings.torStarting && !here) {
+    // Tor would take the connection and keep it waiting, and the time that
+    // takes would be counted against the server: an account gave up for good
+    // because Tor was slow to start.
+    return const core.ConnectionRoute.hold(
+      reason: 'Waiting for Tor to start. It connects by itself after that.',
+    );
+  }
+  final core.ProxyConfig? proxy;
+  try {
+    proxy = await _wayOut(profile, settings, profiles);
+  } on ProxyUnavailable catch (e) {
+    if (!here) return core.ConnectionRoute.hold(reason: e.message);
+    // The server is on this machine and stays reachable. Its files are not to
+    // go out directly for want of a proxy, so they are given one that refuses.
+    return const core.ConnectionRoute.open(
+      fileProxy: core.ProxyConfig(host: '127.0.0.1', port: 1),
+    );
+  }
+  return here
+      ? core.ConnectionRoute.open(fileProxy: proxy)
+      : core.ConnectionRoute.open(proxy: proxy);
+}
+
+/// The proxy between this network and the rest of the world, wherever its server
+/// is.
+Future<core.ProxyConfig?> _wayOut(
+  Profile profile,
+  ProxySettings settings,
+  ProfileStore profiles,
+) async {
   // Built-in Tor first, and without consulting the profile at all.
   //
   // This is the whole of the override, and it is one branch on purpose: every
@@ -384,9 +454,15 @@ Future<core.ProxyConfig?> resolveProxy(
         'not something ddIRC will do on its own — check Tor in App settings.',
       );
     }
-    // No credentials: this is loopback, to a Tor this process started, and
-    // there is nobody in between for a username to prove anything to.
-    return core.ProxyConfig(host: tor.host, port: tor.port);
+    // The username and password are what Tor made up when it started, so that
+    // nothing else on this device can use its port.
+    final endpoint = settings._tor?.endpoint;
+    return core.ProxyConfig(
+      host: tor.host,
+      port: tor.port,
+      username: endpoint?.username,
+      password: endpoint?.password,
+    );
   }
 
   final (endpoint, password) = switch (profile.proxyMode) {
@@ -403,7 +479,23 @@ Future<core.ProxyConfig?> resolveProxy(
     ),
   };
 
-  if (endpoint == null) return null;
+  if (endpoint == null) {
+    // A proxy was chosen and there is no address for it - one that could not be
+    // read back, or a file that named the mode and not the proxy.
+    if (profile.proxyMode == ProxyMode.custom) {
+      throw const ProxyUnavailable(
+        'This network is set to its own proxy, and no address is saved for it. '
+        'Enter it again in the network settings, or choose Direct there.',
+      );
+    }
+    if (profile.proxyMode == ProxyMode.followDefault && settings.addressLost) {
+      throw const ProxyUnavailable(
+        'The app is set to use your own proxy, and its address could not be '
+        'read. Enter it again in App settings.',
+      );
+    }
+    return null;
+  }
   return core.ProxyConfig(
     host: endpoint.host,
     port: endpoint.port,
