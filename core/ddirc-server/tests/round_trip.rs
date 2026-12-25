@@ -10,6 +10,16 @@
 //! of it existing, and it means the client's connection path is now exercised
 //! by `cargo test` on a machine with no Docker and no network.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::path::PathBuf;
 use std::time::Duration;
 

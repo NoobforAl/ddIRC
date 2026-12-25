@@ -36,7 +36,7 @@ impl Network {
                 reason,
             } => {
                 let (key, victim) = self.member(&channel, &nick)?;
-                let shown = self.channels[&key].name.clone();
+                let shown = self.shown_name(&key);
                 let reason = reason.map(|r| truncate(&r, TOPIC_LEN));
                 self.kick_member(&key, victim, self.server_prefix(), reason.as_deref());
                 Ok(format!("kicked {nick} from {shown}"))
@@ -77,7 +77,7 @@ impl Network {
                 let key = self.channel_key(&channel)?;
                 let topic = truncate(&topic, TOPIC_LEN);
                 let server = self.server_name.clone();
-                let shown = self.channels[&key].name.clone();
+                let shown = self.shown_name(&key);
                 if let Some(c) = self.channels.get_mut(&key) {
                     c.topic = (!topic.is_empty()).then(|| Topic {
                         text: topic.clone(),
@@ -101,15 +101,18 @@ impl Network {
 
             AdminCommand::CloseChannel { channel, reason } => {
                 let key = self.channel_key(&channel)?;
-                let shown = self.channels[&key].name.clone();
+                let shown = self.shown_name(&key);
                 let reason = reason.map(|r| truncate(&r, TOPIC_LEN));
                 let why = reason
                     .as_deref()
                     .unwrap_or("Channel closed by the operator");
                 // Collected first: kicking the last member removes the channel,
                 // and iterating a set that is being emptied is not iterating.
-                let mut members: Vec<ClientId> =
-                    self.channels[&key].members.iter().copied().collect();
+                let mut members: Vec<ClientId> = self
+                    .channels
+                    .get(&key)
+                    .map(|c| c.members.iter().copied().collect())
+                    .unwrap_or_default();
                 members.sort_unstable();
                 let count = members.len();
                 for member in members {
@@ -308,7 +311,7 @@ impl Network {
     fn member(&self, channel: &str, nick: &str) -> Result<(String, ClientId), String> {
         let key = self.channel_key(channel)?;
         let id = self.registered(nick)?;
-        if self.channels[&key].members.contains(&id) {
+        if self.is_member(&key, id) {
             Ok((key, id))
         } else {
             Err(format!("{nick} is not in {channel}"))
@@ -317,7 +320,7 @@ impl Network {
 
     fn set_op(&mut self, channel: &str, nick: &str, give: bool) -> Result<String, String> {
         let (key, id) = self.member(channel, nick)?;
-        let shown = self.channels[&key].name.clone();
+        let shown = self.shown_name(&key);
         let name = self.nick_of(id);
         let changed = match self.channels.get_mut(&key) {
             Some(c) if give => c.operators.insert(id),

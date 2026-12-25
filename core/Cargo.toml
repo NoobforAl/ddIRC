@@ -111,13 +111,20 @@ unimplemented = "warn"
 # lints for the spots where a hostile string or byte sequence turns into one.
 #
 # Chosen the same way as the rest of the list: the tree passes each, after the
-# dozen places that did not were rewritten when they were added. Not turned on,
-# because they are hundreds of findings and would be a lint nobody reads:
-# `unwrap_used` (626 in non-test code when this was written), `indexing_slicing`
-# (338), `arithmetic_side_effects` (318), `expect_used` (84), and the `cast_*`
-# family (about 70). That is the backlog. Each is worth a look when the code
-# around it is being changed anyway; none is worth a drive-by.
+# places that did not were rewritten when they were added. Tests are exempt from
+# the ones about panicking (`clippy.toml`, and a line at the top of each file in
+# `tests/`): there a panic is how a failure is reported. `ddirc-cli` is exempt
+# from `indexing_slicing`, whose findings there are its own list positions. Not
+# turned on is `arithmetic_side_effects`, which is hundreds of findings, nearly
+# all of them counters.
 #
+unwrap_used = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+# `as` between integers cuts off what does not fit and says nothing.
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
 # A slice by byte index panics when it lands inside a multi-byte character.
 string_slice = "warn"
 # An `expect` or `unwrap` inside a function that already returns a `Result`.

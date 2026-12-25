@@ -88,6 +88,7 @@ impl Member {
         const HEX: [u8; 16] = *b"0123456789abcdef";
         let mut key = String::with_capacity(5 + self.nick.len());
         for shift in [12, 8, 4, 0] {
+            #[allow(clippy::indexing_slicing, reason = "four bits, sixteen digits")]
             key.push(HEX[(rank >> shift) & 0xf] as char);
         }
         key.push('\u{1}');

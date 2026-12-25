@@ -28,6 +28,11 @@ use crate::frb_generated::StreamSink;
 ///
 /// Owned here rather than by the core so the core stays usable from any host —
 /// the CLI harness supplies its own runtime via `#[tokio::main]`.
+#[allow(
+    clippy::expect_used,
+    reason = "without threads there is no app to carry on with, and a panic here reaches Dart as \
+              an error it shows"
+)]
 pub(crate) fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {

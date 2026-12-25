@@ -158,19 +158,16 @@ fn take_color(chars: &mut Peekable<Chars<'_>>) -> (Option<u8>, Option<u8>) {
 
 /// Consume one or two ASCII digits, returning the value they encode.
 fn take_digits(chars: &mut Peekable<Chars<'_>>) -> Option<u8> {
-    let mut value: u16 = 0;
-    let mut seen = 0;
-    while seen < 2 {
-        match chars.peek() {
-            Some(c) if c.is_ascii_digit() => {
-                value = value * 10 + (*c as u16 - u16::from(b'0'));
-                chars.next();
-                seen += 1;
-            }
-            _ => break,
-        }
+    let mut value = None;
+    for _ in 0..2 {
+        let Some(digit) = chars.peek().and_then(|c| c.to_digit(10)) else {
+            break;
+        };
+        chars.next();
+        // Two digits are at most 99.
+        value = Some(value.unwrap_or(0) * 10 + u8::try_from(digit).unwrap_or(0));
     }
-    (seen > 0).then(|| value.min(u16::from(u8::MAX)) as u8)
+    value
 }
 
 /// Consume an optional `RRGGBB[,RRGGBB]` payload following `\x04`.

@@ -381,11 +381,15 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
         if c == b'=' {
             break;
         }
-        let v = TABLE.iter().position(|&t| t == c)? as u32;
+        let v = u32::try_from(TABLE.iter().position(|&t| t == c)?).ok()?;
         acc = (acc << 6) | v;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "the low byte is the one wanted"
+            )]
             out.push((acc >> bits) as u8);
         }
     }

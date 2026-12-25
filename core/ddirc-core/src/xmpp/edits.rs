@@ -160,10 +160,9 @@ impl MessageIndex {
     fn remove_where(&mut self, gone: impl Fn(&Entry) -> bool) {
         for index in 0..self.slots.len() {
             let seq = self.first + index as u64;
-            if self.slots[index].as_ref().is_some_and(&gone) {
-                if let Some(entry) = self.slots[index].take() {
-                    self.unfile_entry(seq, &entry);
-                }
+            let slot = self.slots.get_mut(index);
+            if let Some(entry) = slot.and_then(|s| s.take_if(|e| gone(e))) {
+                self.unfile_entry(seq, &entry);
             }
         }
         // Holes at the front are of no use to anyone.

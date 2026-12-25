@@ -683,6 +683,20 @@ impl Network {
         self.send_names(id, &shown);
     }
 
+    /// The channel under `key` as it was first written, which is how it is said to
+    /// people. The key is the folded form.
+    fn shown_name(&self, key: &str) -> String {
+        self.channels
+            .get(key)
+            .map_or_else(|| key.to_owned(), |c| c.name.clone())
+    }
+
+    fn is_member(&self, key: &str, id: ClientId) -> bool {
+        self.channels
+            .get(key)
+            .is_some_and(|c| c.members.contains(&id))
+    }
+
     fn on_part(&mut self, id: ClientId, name: &str, reason: Option<&str>) {
         let key = fold(name);
         let present = self
@@ -697,7 +711,7 @@ impl Network {
             );
             return;
         }
-        let shown = self.channels[&key].name.clone();
+        let shown = self.shown_name(&key);
         let part = Message {
             tags: None,
             prefix: Some(self.prefix_of(id)),
@@ -708,7 +722,7 @@ impl Network {
         self.broadcast(&key, part, None);
         self.emit(EventKind::Parted {
             nick: self.nick_of(id),
-            channel: self.channels[&key].name.clone(),
+            channel: self.shown_name(&key),
             reason: reason.map(str::to_owned),
         });
 
@@ -734,7 +748,7 @@ impl Network {
             self.send_topic(id, &key, true);
             return;
         };
-        if !self.channels[&key].members.contains(&id) {
+        if !self.is_member(&key, id) {
             self.numeric_args(
                 id,
                 Response::ERR_NOTONCHANNEL,
@@ -745,7 +759,7 @@ impl Network {
 
         let setter = self.nick_of(id);
         let text = truncate(&text, TOPIC_LEN);
-        let shown = self.channels[&key].name.clone();
+        let shown = self.shown_name(&key);
         if let Some(channel) = self.channels.get_mut(&key) {
             channel.topic = if text.is_empty() {
                 None
@@ -1025,7 +1039,7 @@ impl Network {
 
         self.numeric_args(id, Response::RPL_LISTSTART, &["Channel", "Users  Name"]);
         for (key, users, topic) in rooms {
-            let name = self.channels[&key].name.clone();
+            let name = self.shown_name(&key);
             self.numeric_args(id, Response::RPL_LIST, &[&name, &users.to_string(), &topic]);
         }
         self.numeric(id, Response::RPL_LISTEND, &["End of /LIST"]);

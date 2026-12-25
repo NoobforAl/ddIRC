@@ -24,7 +24,7 @@ use tui_input::Input;
 use super::commands::{self, Parsed};
 
 pub const MAX_LOG: usize = 2000;
-const PAGE: usize = 10;
+const PAGE: isize = 10;
 /// How many ticks a result stays on the status line. A tick is a quarter of a
 /// second, so about five seconds: long enough to read, short enough not to be
 /// mistaken for the current state of anything.
@@ -159,7 +159,7 @@ fn shift<T, K: PartialEq>(
         .as_ref()
         .and_then(|k| items.iter().position(|i| &key(i) == k))
         .unwrap_or(0);
-    let to = (at as isize + by).clamp(0, items.len() as isize - 1) as usize;
+    let to = at.saturating_add_signed(by).min(items.len() - 1);
     *selection = Some(key(&items[to]));
 }
 
@@ -289,7 +289,7 @@ impl App {
                 self.log_scroll = if by < 0 {
                     self.log_scroll.saturating_add(by.unsigned_abs()).min(max)
                 } else {
-                    self.log_scroll.saturating_sub(by as usize)
+                    self.log_scroll.saturating_sub(by.unsigned_abs())
                 };
             }
         }
@@ -488,8 +488,8 @@ impl App {
 
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
-            KeyCode::PageUp => self.move_selection(-(PAGE as isize)),
-            KeyCode::PageDown => self.move_selection(PAGE as isize),
+            KeyCode::PageUp => self.move_selection(-PAGE),
+            KeyCode::PageDown => self.move_selection(PAGE),
             KeyCode::Home => self.move_selection(isize::MIN / 2),
             KeyCode::End => {
                 if self.tab == Tab::Log {

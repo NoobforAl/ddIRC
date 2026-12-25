@@ -659,8 +659,8 @@ impl App {
             KeyCode::Enter => return self.submit(),
             KeyCode::Esc => self.input.reset(),
             KeyCode::Tab => self.complete(),
-            KeyCode::PageUp => self.scroll(PAGE as isize),
-            KeyCode::PageDown => self.scroll(-(PAGE as isize)),
+            KeyCode::PageUp => self.scroll(PAGE.cast_signed()),
+            KeyCode::PageDown => self.scroll(-PAGE.cast_signed()),
             KeyCode::Up => self.history_step(true),
             KeyCode::Down => self.history_step(false),
             KeyCode::Char('n') if ctrl => self.step(true),
@@ -813,7 +813,7 @@ impl App {
         let buffer = self.buffer_mut();
         let max = buffer.lines.len().saturating_sub(1);
         buffer.scroll = if by >= 0 {
-            (buffer.scroll + by as usize).min(max)
+            (buffer.scroll + by.unsigned_abs()).min(max)
         } else {
             buffer.scroll.saturating_sub(by.unsigned_abs())
         };

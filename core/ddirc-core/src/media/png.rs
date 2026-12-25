@@ -32,18 +32,19 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut removed = Vec::new();
 
-    out.extend_from_slice(&bytes[..SIGNATURE]);
-    let mut i = SIGNATURE;
-
     // A PNG with no chunks at all is not a PNG; it has no header and no image.
-    if bytes.len() <= SIGNATURE {
-        return Err(StripError::malformed(KIND, "no chunks after the signature"));
-    }
+    let signature = match bytes.get(..SIGNATURE) {
+        Some(signature) if bytes.len() > SIGNATURE => signature,
+        _ => return Err(StripError::malformed(KIND, "no chunks after the signature")),
+    };
+    out.extend_from_slice(signature);
+    let mut i = SIGNATURE;
 
     while i < bytes.len() {
         let Some(length) = bytes
             .get(i..i + 4)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(|b| u32::from_be_bytes(b) as usize)
         else {
             return Err(StripError::malformed(KIND, "truncated chunk length"));
         };

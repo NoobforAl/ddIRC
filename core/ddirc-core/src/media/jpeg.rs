@@ -67,7 +67,12 @@ const JFIF_HEADER: usize = 14;
 /// more `FF` fill, so anything else is a marker and a stray `FF D9` cannot appear.
 fn end_of_scan(bytes: &[u8], from: usize) -> usize {
     let mut i = from;
-    while let Some(offset) = bytes[i..].iter().position(|b| *b == 0xFF) {
+    while let Some(offset) = bytes
+        .get(i..)
+        .unwrap_or_default()
+        .iter()
+        .position(|b| *b == 0xFF)
+    {
         let at = i + offset;
         match bytes.get(at + 1) {
             None => return bytes.len(),
@@ -84,7 +89,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
     let mut removed = Vec::new();
 
     // The start-of-image marker, already matched by `detect`.
-    out.extend_from_slice(&bytes[..2]);
+    out.extend_from_slice(&[0xFF, 0xD8]);
     let mut i = 2;
 
     loop {
@@ -123,7 +128,8 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
 
         let Some(length) = bytes
             .get(i..i + 2)
-            .map(|b| u16::from_be_bytes([b[0], b[1]]) as usize)
+            .and_then(|b| <[u8; 2]>::try_from(b).ok())
+            .map(|b| u16::from_be_bytes(b) as usize)
         else {
             return Err(StripError::malformed(KIND, "truncated segment length"));
         };
@@ -144,7 +150,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
             let end = end_of_scan(bytes, i + length);
             out.push(0xFF);
             out.push(marker);
-            out.extend_from_slice(&bytes[i..end]);
+            out.extend_from_slice(bytes.get(i..end).unwrap_or_default());
             if end == bytes.len() {
                 break;
             }
@@ -155,12 +161,19 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
         // The JFIF header is kept for its density, but it can carry a thumbnail
         // of its own. The two size fields are zeroed so that what remains still
         // describes itself correctly.
-        if marker == 0xE0 && payload.starts_with(b"JFIF\0") && payload.len() >= JFIF_HEADER {
-            let thumbnail = payload.len() - JFIF_HEADER;
-            let sized = payload[JFIF_HEADER - 2] != 0 || payload[JFIF_HEADER - 1] != 0;
-            if thumbnail > 0 || sized {
-                out.extend_from_slice(&[0xFF, marker, 0, (JFIF_HEADER + 2) as u8]);
-                out.extend_from_slice(&payload[..JFIF_HEADER - 2]);
+        if let Some((fields, thumbnail)) = payload
+            .split_first_chunk::<JFIF_HEADER>()
+            .filter(|(fields, _)| marker == 0xE0 && fields.starts_with(b"JFIF\0"))
+        {
+            let thumbnail = thumbnail.len();
+            let [kept @ .., width, height] = fields;
+            if thumbnail > 0 || *width != 0 || *height != 0 {
+                // The length, which counts its own two bytes.
+                const LENGTH: [u8; 2] = [0, 16];
+                const { assert!(LENGTH[1] as usize == JFIF_HEADER + 2) };
+                out.extend_from_slice(&[0xFF, marker]);
+                out.extend_from_slice(&LENGTH);
+                out.extend_from_slice(kept);
                 out.extend_from_slice(&[0, 0]);
                 removed.push(Removed {
                     what: "thumbnail",
@@ -183,7 +196,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
         } else {
             out.push(0xFF);
             out.push(marker);
-            out.extend_from_slice(&bytes[i..i + length]);
+            out.extend_from_slice(bytes.get(i..i + length).unwrap_or_default());
         }
 
         i += length;

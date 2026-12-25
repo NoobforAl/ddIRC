@@ -143,7 +143,7 @@ fn draw_conversation(frame: &mut Frame<'_>, area: Rect, buffer: &Buffer) {
             Span::styled(
                 clip(
                     topic,
-                    area.width.saturating_sub(buffer.name.len() as u16 + 6) as usize,
+                    (area.width as usize).saturating_sub(buffer.name.len() + 6),
                 ),
                 dim(),
             ),
@@ -435,10 +435,11 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, app: &App) {
         Span::styled(" ● ", Style::new().fg(dot)),
         Span::raw(format!("{label} · {network} · {}", app.nick)),
     ]);
+    use crate::composer::cells;
     let hints = "F1 help · Ctrl-N/P windows · PgUp/PgDn scroll · Ctrl-C quit ";
     let [l, r] = Layout::horizontal([
         Constraint::Min(10),
-        Constraint::Length((hints.chars().count() as u16).min(area.width.saturating_sub(12))),
+        Constraint::Length(cells(hints.chars().count()).min(area.width.saturating_sub(12))),
     ])
     .areas(area);
     frame.render_widget(Paragraph::new(left), l);

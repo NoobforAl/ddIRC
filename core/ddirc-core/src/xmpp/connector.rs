@@ -245,7 +245,9 @@ impl DirectTlsConnector {
             }
             let name = ServerName::try_from(host.to_owned())
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-            let tcp = TcpStream::connect(addresses[0]).await?;
+            // Each in turn until one answers, not just the first: a name often has
+            // an address this network has no way to.
+            let tcp = TcpStream::connect(&addresses[..]).await?;
             TlsConnector::from(self.http_tls.clone())
                 .connect(name, tcp)
                 .await

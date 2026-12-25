@@ -1,9 +1,24 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "tests count small things"
+    )
+)]
+
 pub mod api;
 // Written by `make codegen`, so what it trips is not ours to fix. Exempted here
 // rather than in the workspace list, which leaves these on for `api/`.
 #[allow(
     elided_lifetimes_in_paths,
     clippy::allow_attributes_without_reason,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
     clippy::semicolon_if_nothing_returned,
     clippy::undocumented_unsafe_blocks,
     clippy::unimplemented,

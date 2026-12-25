@@ -1,0 +1,5 @@
+# A panic is how a test fails. Everywhere else these are findings; see "What a
+# stranger's input can do to this process" in Cargo.toml.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true

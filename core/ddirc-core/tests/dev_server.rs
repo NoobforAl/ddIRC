@@ -18,6 +18,16 @@
 //! `extra_root_cert` at it. That *adds* a trusted root; it does not disable
 //! verification, and the field is unreachable from the app.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a panic is how a test fails"
+)]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

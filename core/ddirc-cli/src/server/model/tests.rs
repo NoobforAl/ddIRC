@@ -391,9 +391,9 @@ fn the_log_scrolls_back_and_holds_still_while_new_lines_arrive() {
     assert_eq!(app.log_scroll, 0);
 
     app.key(key(KeyCode::PageUp));
-    assert_eq!(app.log_scroll, PAGE);
+    assert_eq!(app.log_scroll, PAGE.unsigned_abs());
     app.apply_event(&event(EventKind::Connected { id: 99 }));
-    assert_eq!(app.log_scroll, PAGE + 1);
+    assert_eq!(app.log_scroll, PAGE.unsigned_abs() + 1);
 
     app.key(key(KeyCode::End));
     assert_eq!(app.log_scroll, 0);

@@ -6,6 +6,11 @@
 //! the server (the one that ships inside the app, run on its own) is for having
 //! somewhere to point a client.
 
+#![allow(
+    clippy::indexing_slicing,
+    reason = "what is indexed here is the list on screen, by a position in it that this code keeps"
+)]
+
 use std::process::ExitCode;
 
 mod cli;

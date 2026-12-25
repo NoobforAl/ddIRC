@@ -744,7 +744,7 @@ impl Actor {
                 ConnectionStatus::Reconnecting {
                     // Rounded up: truncating showed "reconnecting in 0s" for
                     // any sub-second wait, which reads as a broken countdown.
-                    retry_in_secs: delay.as_secs_f64().ceil() as u64,
+                    retry_in_secs: delay.as_secs() + u64::from(delay.subsec_nanos() > 0),
                     attempt: backoff.attempt(),
                 },
                 Some(reason),

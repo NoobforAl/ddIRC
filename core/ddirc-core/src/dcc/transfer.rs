@@ -729,12 +729,15 @@ async fn receive_into(
             ));
         }
 
-        file.write_all(&buffer[..read]).await?;
+        file.write_all(buffer.get(..read).unwrap_or_default())
+            .await?;
 
         // Classic DCC acknowledges with the running total as a big-endian
         // u32. Modern senders ignore it and stream ahead; older ones wait for
         // it and would stall without it. Sending it costs four bytes and is
-        // the difference between working with old clients and not.
+        // the difference between working with old clients and not. It starts again
+        // from nothing past 4 GiB, which is what those clients expect of it.
+        #[allow(clippy::cast_possible_truncation, reason = "the protocol wraps too")]
         let ack = (received as u32).to_be_bytes();
         if unless_cancelled(cancel, stream.write_all(&ack))
             .await?
@@ -818,7 +821,11 @@ async fn send_from(
             if read == 0 {
                 break;
             }
-            unless_cancelled(cancel, writer.write_all(&buffer[..read])).await??;
+            unless_cancelled(
+                cancel,
+                writer.write_all(buffer.get(..read).unwrap_or_default()),
+            )
+            .await??;
             sent = sent.saturating_add(read as u64);
             progress.send(TransferEvent::Progress { transferred: sent });
         }
