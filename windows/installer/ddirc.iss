@@ -25,6 +25,15 @@
   #define AppVersion "0.0.0"
 #endif
 
+; CMake only warns when it cannot find Microsoft's C++ runtime to copy, and an
+; installer without it makes a program that will not start on some PCs.
+#define NeedsRuntime(str File) \
+  FileExists(AddBackslash(SourcePath) + BuildDir + "\" + File) ? "" : File + " "
+#define Missing NeedsRuntime("msvcp140.dll") + NeedsRuntime("vcruntime140.dll") + NeedsRuntime("vcruntime140_1.dll")
+#if Missing != ""
+  #pragma error "The build is missing the C++ runtime: " + Missing
+#endif
+
 [Setup]
 ; Never change AppId: it is how Windows recognises an existing installation, so
 ; a new one turns every future release into a second copy alongside the first

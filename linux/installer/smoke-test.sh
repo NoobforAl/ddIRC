@@ -88,6 +88,8 @@ ok "upgrades in place"
 # --- user data is never touched ----------------------------------------------
 mkdir -p "$HOME/.config/ddirc"
 echo mine > "$HOME/.config/ddirc/settings"
+"$prefix/bin/ddirc-uninstall" --help > /dev/null || fail "the uninstaller has no --help"
+[ -x "$app/ddirc" ] || fail "asking the uninstaller for help uninstalled the program"
 "$prefix/bin/ddirc-uninstall" > /dev/null || fail "uninstall failed"
 [ ! -e "$app" ] || fail "program still there"
 [ ! -e "$prefix/bin/ddirc" ] || fail "link still there"
