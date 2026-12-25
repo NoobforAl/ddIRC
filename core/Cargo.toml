@@ -253,8 +253,7 @@ tokio-xmpp = { version = "6", default-features = false, features = ["aws_lc_rs"]
 # so the two protocols trust the same roots and nothing is added to the build:
 # the Mozilla list and the platform's store. The PEM for `extra_root_cert` is
 # read with `rustls-pki-types`, which is already here, and not with
-# `rustls-pemfile`, which is unmaintained (RUSTSEC-2025-0134, see SECURITY.md)
-# and which the `irc` crate is the only remaining reason to have.
+# `rustls-pemfile`, which is unmaintained (RUSTSEC-2025-0134).
 webpki-roots = "1.0"
 rustls-native-certs = "0.8"
 # `ChannelBinding` is in the signature of `ServerConnector`, and `tokio-xmpp`
@@ -278,10 +277,16 @@ httparse = "1"
 # than forked; see `vendor/irc-proto/README.md`. Delete the directory and this
 # block together when a release carries the fix.
 #
+# `irc` for two reasons: it tried a server's addresses one after another, so a
+# dead IPv6 route kept a working IPv4 one waiting, and it read certificates with
+# an unmaintained crate. The connection is made inside it, where nothing here can
+# reach. See `vendor/irc/README.md`.
+#
 # `saturating-time` used to be patched here too, for a loop that never ended on
 # Windows and so kept bundled Tor from bootstrapping. 0.6.0 carries the same fix
 # and arti 0.49 asks for it, so do not move arti back below 0.49 without it.
 [patch.crates-io]
+irc = { path = "vendor/irc" }
 irc-proto = { path = "vendor/irc-proto" }
 
 # ---------------------------------------------------------------------------

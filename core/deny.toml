@@ -24,10 +24,6 @@ ignore = [
     # A proc-macro, so it runs at build time and ships nothing. Pulled in by
     # arti's `slotmap-careful`.
     { id = "RUSTSEC-2024-0436", reason = "build-time proc-macro only, via arti" },
-    # Via the `irc` crate, which reads an extra root certificate with it: in a
-    # shipped build, only the local server's own, a file the app wrote itself.
-    # Marked unmaintained, not vulnerable; moves when `irc` does.
-    { id = "RUSTSEC-2025-0134", reason = "unmaintained only; pulled in by the irc crate" },
     # `chrono` is marked unmaintained, all versions, with no patched release: it
     # is a notice about the project and not about a flaw anyone has found. We do
     # not depend on it ourselves. It comes in through `xmpp-parsers` (its

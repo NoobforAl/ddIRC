@@ -132,7 +132,8 @@ only, and every property below is a deliberate one.
   debug log.
 - One copy is unavoidable: the `irc` crate's own config takes the proxy and
   server passwords as plain `String`, which is not zeroized on drop. Noted here
-  rather than papered over; removing it would mean vendoring the crate.
+  rather than papered over; the crate is vendored, but kept to the changes it
+  cannot do without.
 
 ### Outgoing files
 
@@ -668,7 +669,6 @@ dependency automatically.
 
 | Advisory | Crate | Assessment |
 |---|---|---|
-| RUSTSEC-2025-0134 | `rustls-pemfile` 2.2.0 | **Informational — unmaintained, not a vulnerability.** Reached only through the `irc` crate's `cert_path` PEM loading, which is set only by `ServerConfig::extra_root_cert`. A shipped build reaches it only when connecting to its own local server, reading a certificate the app wrote itself. |
 | RUSTSEC-2026-0543 | `chrono` 0.4.x | **Informational — unmaintained, all versions, no known flaw.** We do not depend on it directly. `xmpp-parsers` uses it in `date.rs` to read the date strings in XMPP stanzas, which is text a server chose, so a parsing bug found in it later would have nobody to fix it; `irc` uses it for its own clock. It cannot be replaced from here, because the dates are read inside those two crates, and it goes when they stop using it. The ignore in `core/deny.toml` says the same. |
 | RUSTSEC-2026-0542 | `humantime` 2.4.0 | **Informational — unmaintained, no known flaw.** The advisory was filed alongside `chrono`'s and gives as its reason that `humantime` wraps `chrono`. The locked 2.4.0 does not depend on `chrono` (it is only a dev-dependency of its tests), so that is the advisory's account and not what puts it in our tree; what can be checked is that its repository is in the same `chronotope` organisation. Reached only through arti's crates (`humantime-serde`, `retry-error`), for reading and printing durations. What each of them feeds it has not been audited here. It moves with arti. |
 

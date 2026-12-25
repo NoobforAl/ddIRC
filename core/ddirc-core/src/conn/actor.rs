@@ -3323,6 +3323,40 @@ mod tests {
         assert_eq!(said, Ok(true));
     }
 
+    /// One address that never answers must not keep a working one waiting. It did:
+    /// for longer than `DIAL_TIMEOUT` on Android, so the server was never reached.
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_does_not_hold_up_the_next() {
+        use irc::client::dial::first;
+        use std::io::{Error, ErrorKind};
+        // Which attempt, how long it takes, and whether it works.
+        async fn attempt(n: u8, millis: u64, works: bool) -> std::io::Result<u8> {
+            sleep(Duration::from_millis(millis)).await;
+            works
+                .then_some(n)
+                .ok_or_else(|| Error::new(ErrorKind::ConnectionRefused, n.to_string()))
+        }
+        let started = tokio::time::Instant::now();
+        let dead = 1_000_000;
+
+        let got = first([attempt(1, dead, false), attempt(2, 50, true)]).await;
+        assert_eq!(got.expect("the second works"), 2);
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // A first that is merely slow still has its chance once others are out.
+        let got = first([attempt(1, 900, true), attempt(2, dead, false)]).await;
+        assert_eq!(got.expect("the first works"), 1);
+
+        // Refused at once is not waited for, and the first refusal is the one told.
+        let started = tokio::time::Instant::now();
+        let got = first([attempt(1, 0, false), attempt(2, 0, false)]).await;
+        assert_eq!(got.expect_err("neither works").to_string(), "1");
+        assert!(started.elapsed() < Duration::from_millis(50));
+
+        let none = Vec::<std::future::Ready<std::io::Result<()>>>::new();
+        assert!(first(none).await.is_err());
+    }
+
     #[tokio::test]
     async fn disconnect_is_heard_while_still_dialling() {
         let (server, server_port) = listening().await;

@@ -165,10 +165,10 @@ impl DirectTlsConnector {
     /// The proxy is given the host as a *name*. Resolving it here first would
     /// be a lookup the proxy exists to prevent.
     async fn dial(host: &str, port: u16, proxy: Option<&ProxyConfig>) -> io::Result<TcpStream> {
-        let target = (host, port);
         let Some(proxy) = proxy else {
-            return TcpStream::connect(target).await;
+            return irc::client::dial::connect(host, port).await;
         };
+        let target = (host, port);
         let proxy_address = (proxy.host.as_str(), proxy.port);
         let stream = match (&proxy.username, &proxy.password) {
             (Some(user), Some(password)) => {
@@ -245,9 +245,9 @@ impl DirectTlsConnector {
             }
             let name = ServerName::try_from(host.to_owned())
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-            // Each in turn until one answers, not just the first: a name often has
-            // an address this network has no way to.
-            let tcp = TcpStream::connect(&addresses[..]).await?;
+            // Whichever answers first: a name often has an address this network
+            // has no way to.
+            let tcp = irc::client::dial::connect_any(addresses).await?;
             TlsConnector::from(self.http_tls.clone())
                 .connect(name, tcp)
                 .await
