@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../../model/session.dart';
@@ -73,7 +75,7 @@ class _ChannelBrowserDialogState extends State<ChannelBrowserDialog> {
   }
 
   void _join(String channel) {
-    session.joinChannel(channel);
+    unawaited(session.joinChannel(channel));
     Navigator.of(context).pop();
   }
 

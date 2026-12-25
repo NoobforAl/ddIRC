@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../../model/proxy.dart';
@@ -137,7 +139,7 @@ class _BridgesState extends State<_Bridges> {
   @override
   void initState() {
     super.initState();
-    if (widget.tor.usesBridges) _fill();
+    if (widget.tor.usesBridges) unawaited(_fill());
   }
 
   @override

@@ -51,6 +51,9 @@ linter:
     # A Future nobody waits for loses its error. The bridge to Rust is async
     # all the way down, so this is the mistake most likely to be made.
     - unawaited_futures
+    # The same outside an `async` function, where the one above does not look: a
+    # button's callback, a `dispose`. `unawaited(...)` says it was meant.
+    - discarded_futures
     - cancel_subscriptions
     - close_sinks
     - use_build_context_synchronously
@@ -142,13 +145,13 @@ linter:
     - use_named_constants
     - use_test_throws_matchers
     # Considered and left out, because they are not clean and would be a lint
-    # nobody reads: `avoid_catches_without_on_clauses` (101 in lib/),
+    # nobody reads: `avoid_catches_without_on_clauses` (108; most are around the
+    # bridge or a platform plugin, either of which may throw anything, and the
+    # ones that say nothing about it were read one by one),
     # `noop_primitive_operations` (it flags `.toInt()` on the bridge's 64-bit
     # integers, which is only a no-op where that type happens to be `int`),
     # `unsafe_variance` (it objects to an `onChanged` field, which is how every
-    # Flutter control is written),
-    # `discarded_futures` (35 in lib/; `unawaited_futures` above is the half of
-    # it that matters) and `avoid_slow_async_io` (5, and a speed rule).
+    # Flutter control is written) and `avoid_slow_async_io` (5, and a speed rule).
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options

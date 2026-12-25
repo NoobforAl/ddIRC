@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
@@ -142,7 +144,7 @@ class _WindowControlsState extends State<WindowControls> with WindowListener {
   void initState() {
     super.initState();
     windowManager.addListener(this);
-    _refresh();
+    unawaited(_refresh());
   }
 
   @override

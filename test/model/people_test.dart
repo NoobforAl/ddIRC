@@ -6,6 +6,8 @@
 // asked: in memory always, on disk only with message history on. The disk
 // half is tested in Rust; here the store is off, and nothing must try it.
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -96,7 +98,9 @@ void main() {
 
   group('People', () {
     test('finds a person whatever the case of the nick', () {
-      People.instance.set('p1', 'Alice', const PersonCard(alias: 'Al'));
+      unawaited(
+        People.instance.set('p1', 'Alice', const PersonCard(alias: 'Al')),
+      );
       expect(People.instance.displayName('p1', 'alice'), 'Al');
       expect(People.instance.displayName('p1', 'ALICE'), 'Al');
       expect(
@@ -107,12 +111,14 @@ void main() {
     });
 
     test('a blank card forgets the person; a network can be forgotten', () {
-      People.instance.set('p1', 'alice', const PersonCard(note: 'x'));
-      People.instance.set('p1', 'bob', const PersonCard(note: 'y'));
-      People.instance.set('p1', 'alice', const PersonCard());
+      unawaited(
+        People.instance.set('p1', 'alice', const PersonCard(note: 'x')),
+      );
+      unawaited(People.instance.set('p1', 'bob', const PersonCard(note: 'y')));
+      unawaited(People.instance.set('p1', 'alice', const PersonCard()));
       expect(People.instance.of('p1', 'alice'), isNull);
       expect(People.instance.of('p1', 'bob'), isNotNull);
-      People.instance.forgetProfile('p1');
+      unawaited(People.instance.forgetProfile('p1'));
       expect(People.instance.of('p1', 'bob'), isNull);
     });
 
@@ -130,8 +136,10 @@ void main() {
       void tick() => ticks++;
       People.instance.addListener(tick);
       addTearDown(() => People.instance.removeListener(tick));
-      People.instance.set('p1', 'alice', const PersonCard(note: 'x'));
-      People.instance.forgetProfile('p1');
+      unawaited(
+        People.instance.set('p1', 'alice', const PersonCard(note: 'x')),
+      );
+      unawaited(People.instance.forgetProfile('p1'));
       expect(ticks, 2);
     });
   });

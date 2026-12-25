@@ -1,6 +1,8 @@
 // The sheet is the whole of the promise that nothing is sent without the user,
 // so what matters is that the answers that send cannot be given unread.
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -116,7 +118,7 @@ void main() {
             builder: (context) => TextButton(
               onPressed: () {
                 for (final request in requests) {
-                  AgentApprovalSheet.show(context, request);
+                  unawaited(AgentApprovalSheet.show(context, request));
                 }
               },
               child: const Text('open'),

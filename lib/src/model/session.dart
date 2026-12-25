@@ -775,8 +775,8 @@ class SessionModel extends ChangeNotifier {
     _disposed = true;
     _noticeTimer?.cancel();
     _directoryTimeout?.cancel();
-    _subscription?.cancel();
-    core.disconnect(id: connectionId, reason: 'ddIRC');
+    unawaited(_subscription?.cancel());
+    unawaited(core.disconnect(id: connectionId, reason: 'ddIRC'));
     super.dispose();
   }
 

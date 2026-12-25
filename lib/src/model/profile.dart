@@ -421,7 +421,9 @@ class ProfileStore extends ChangeNotifier {
     _keychainWork[id] = settled;
     unawaited(
       settled.then((_) {
-        if (identical(_keychainWork[id], settled)) _keychainWork.remove(id);
+        if (identical(_keychainWork[id], settled)) {
+          unawaited(_keychainWork.remove(id));
+        }
       }),
     );
     return mine;

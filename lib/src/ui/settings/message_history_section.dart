@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../../model/chat_state.dart';
@@ -45,7 +47,7 @@ class _MessageHistorySectionState extends State<MessageHistorySection> {
   @override
   void initState() {
     super.initState();
-    _measure();
+    unawaited(_measure());
   }
 
   Future<void> _measure() async {

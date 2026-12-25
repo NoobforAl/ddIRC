@@ -322,7 +322,7 @@ class _MessageViewState extends State<MessageView> {
       if (_mentions.value.isNotEmpty) _mentions.value = const [];
     }
     if (position.pixels <= position.minScrollExtent + 300) {
-      _maybeLoadOlder();
+      unawaited(_maybeLoadOlder());
     }
   }
 
@@ -1789,7 +1789,7 @@ class _BubbleState extends State<_Bubble> with SingleTickerProviderStateMixin {
           setState(() => _drag = (_drag + delta).clamp(0, _Bubble._swipeMax));
           if (before < _Bubble._swipeToReply &&
               _drag >= _Bubble._swipeToReply) {
-            HapticFeedback.selectionClick();
+            unawaited(HapticFeedback.selectionClick());
           }
         },
         onHorizontalDragEnd: (d) {
@@ -1968,7 +1968,7 @@ class _BubbleState extends State<_Bubble> with SingleTickerProviderStateMixin {
         onPointerUp: (e) {
           if (!_secondaryDown) return;
           _secondaryDown = false;
-          _menu(i, at: e.position);
+          unawaited(_menu(i, at: e.position));
         },
         onPointerCancel: (_) => _secondaryDown = false,
         child: GestureDetector(

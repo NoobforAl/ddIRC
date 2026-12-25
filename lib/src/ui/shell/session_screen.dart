@@ -445,7 +445,7 @@ class _SessionScreenState extends State<SessionScreen> {
   /// Who someone is: what the server says, what you wrote about them, and
   /// what you can do about them.
   void _showPerson(String nick) {
-    PersonSheet.show(context, session: session, nick: nick);
+    unawaited(PersonSheet.show(context, session: session, nick: nick));
   }
 
   /// Reply to [line]: remember it, show it above the composer, and put the
@@ -521,7 +521,7 @@ class _SessionScreenState extends State<SessionScreen> {
       _matches = matches;
       _match = matches.length - 1;
     });
-    if (matches.isNotEmpty) _view.reveal(matches.last);
+    if (matches.isNotEmpty) unawaited(_view.reveal(matches.last));
 
     _searchDebounce?.cancel();
     if (!MessageHistory.instance.enabled) return;
@@ -551,7 +551,7 @@ class _SessionScreenState extends State<SessionScreen> {
     setState(() {
       _match = (_match + by).clamp(0, _matches.length - 1);
     });
-    _view.reveal(_matches[_match]);
+    unawaited(_view.reveal(_matches[_match]));
   }
 
   /// Open the scrollback at a line from further back than it reaches.
@@ -623,15 +623,17 @@ class _SessionScreenState extends State<SessionScreen> {
   void _cyclePins(List<store.Mark> pins) {
     if (pins.isEmpty) return;
     final index = _pin.clamp(0, pins.length - 1);
-    _openMark(pins[pins.length - 1 - index]);
+    unawaited(_openMark(pins[pins.length - 1 - index]));
     setState(() => _pin = (index + 1) % pins.length);
   }
 
   void _openSaved() {
-    SavedMessagesDialog.show(
-      context,
-      profileId: session.profileId,
-      onOpen: _openMark,
+    unawaited(
+      SavedMessagesDialog.show(
+        context,
+        profileId: session.profileId,
+        onOpen: _openMark,
+      ),
     );
   }
 
@@ -753,7 +755,9 @@ class _SessionScreenState extends State<SessionScreen> {
   /// already closed itself, and there is no member drawer to close behind it.
   void _openContacts() {
     if (!context.layout.channelsPinned) Navigator.of(context).maybePop();
-    ContactsDialog.show(context, session, onOpenChat: session.openDirect);
+    unawaited(
+      ContactsDialog.show(context, session, onOpenChat: session.openDirect),
+    );
   }
 
   /// Change the text of one of the user's own messages.
@@ -819,7 +823,7 @@ class _SessionScreenState extends State<SessionScreen> {
   /// two things stacked over the conversation.
   void _browseChannels() {
     if (!context.layout.channelsPinned) Navigator.of(context).maybePop();
-    ChannelBrowserDialog.show(context, session);
+    unawaited(ChannelBrowserDialog.show(context, session));
   }
 
   /// Whether the member list is currently sitting beside the conversation.
@@ -984,7 +988,13 @@ class _SessionScreenState extends State<SessionScreen> {
   void _openChannelSettings([Conversation? conversation]) {
     final target = conversation ?? session.active;
     if (target == null) return;
-    ChannelSettingsDialog.show(context, session: session, conversation: target);
+    unawaited(
+      ChannelSettingsDialog.show(
+        context,
+        session: session,
+        conversation: target,
+      ),
+    );
   }
 
   void _openServerSettings() =>
@@ -999,7 +1009,7 @@ class _SessionScreenState extends State<SessionScreen> {
   void _openNetworkEditor() {
     final profile = ProfileScope.of(context).byId(session.profileId);
     if (profile == null) return;
-    ProfileEditorDialog.show(context, profile: profile);
+    unawaited(ProfileEditorDialog.show(context, profile: profile));
   }
 
   @override
