@@ -122,6 +122,15 @@ void main() {
     expect(s.notice, isNull);
   });
 
+  test('an invitation shows what would mislead', () async {
+    final s = await session();
+    s.receiveForTesting(
+      const IrcEvent.invited(channel: '#a\u202Eb', by: 'alice'),
+    );
+    expect(s.notice!.message, 'alice invites you to #a⟦U+202E⟧b');
+    s.dismissNotice();
+  });
+
   test('somebody blocked cannot invite', () async {
     final s = await session();
     s.settings.block('p1', 'alice');

@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import '../rust/api/client.dart' as core;
 import '../rust/api/types.dart';
 import '../text/markdown.dart';
+import '../text/visible.dart';
 import 'chat_state.dart';
 import 'errors.dart';
 import 'history.dart';
@@ -1488,7 +1489,7 @@ class SessionModel extends ChangeNotifier {
         // Anybody can send one, as they can a first message, so the same
         // people are not heard.
         if (settings.isBlocked(profileId, by)) return;
-        final asked = '$by invites you to $channel';
+        final asked = '${showHidden(by)} invites you to ${showHidden(channel)}';
         _logConnection(asked);
         raiseNotice(
           Notice.info(

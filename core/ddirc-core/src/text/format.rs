@@ -61,6 +61,18 @@ pub fn is_forbidden(c: char) -> bool {
     )
 }
 
+/// True for characters that take no room and draw nothing, so that two names which
+/// differ only by one look the same. The same list as `lib/src/text/visible.dart`.
+///
+/// Not refused in ordinary text, where they do no harm. Joiners and direction
+/// marks are not here: right-to-left scripts and emoji need them.
+pub fn is_invisible(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xAD | 0x200B | 0x2060..=0x2064 | 0xFEFF | 0xE0000..=0xE007F
+    )
+}
+
 /// Parse `input` into styled spans, discarding formatting codes and stripping
 /// any control character that survives.
 ///

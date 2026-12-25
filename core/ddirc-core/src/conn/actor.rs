@@ -1676,11 +1676,18 @@ impl Actor {
             // which is not ours to act on.
             Irc::INVITE(whom, channel) => {
                 let Some(by) = source else { return };
-                let sound = is_channel_name(channel)
-                    && channel.chars().count() <= MAX_INVITE_NAME
-                    && !channel
-                        .chars()
-                        .any(|c| c.is_control() || c.is_whitespace() || c == ',');
+                // What is read is what would be joined, so a name that would not
+                // look like itself is turned away rather than tidied.
+                let plain = |name: &str| {
+                    name.chars().count() <= MAX_INVITE_NAME
+                        && !name.chars().any(|c| {
+                            format::is_forbidden(c)
+                                || format::is_invisible(c)
+                                || c.is_whitespace()
+                                || c == ','
+                        })
+                };
+                let sound = is_channel_name(channel) && plain(channel) && plain(&by);
                 if sound && self.session.is_self(whom) {
                     self.emit(IrcEvent::Invited {
                         channel: channel.clone(),
@@ -3656,6 +3663,10 @@ mod tests {
             ":alice!u@h INVITE bob #secret",
             ":alice!u@h INVITE ddirc bob",
             ":alice!u@h INVITE ddirc #a,#b",
+            // Reads as something other than what it is.
+            ":alice!u@h INVITE ddirc #\u{202e}terces",
+            ":alice!u@h INVITE ddirc #sec\u{200b}ret",
+            ":ali\u{2066}ce!u@h INVITE ddirc #secret",
         ] {
             feed(&mut actor, &mut outgoing, line);
             assert!(drain(&mut rx).is_empty(), "{line}");
