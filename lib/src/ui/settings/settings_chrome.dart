@@ -215,7 +215,12 @@ class SettingsDialog extends StatelessWidget {
           ),
           ...actions,
           IconButton(
-            onPressed: () => Navigator.of(context).pop(),
+            // Asked and not done, so that a dialog holding something typed can
+            // say so first. A page one level down on a phone catches the same
+            // request to mean "up one", which is not what this button says.
+            onPressed: () => onBack == null
+                ? Navigator.of(context).maybePop()
+                : Navigator.of(context).pop(),
             icon: const Icon(Icons.close, size: 18),
             color: t.muted,
             visualDensity: VisualDensity.compact,
@@ -226,6 +231,16 @@ class SettingsDialog extends StatelessWidget {
     );
   }
 }
+
+/// The dialogs holding something typed and not saved, and whether they still are.
+///
+/// For whoever closes dialogs from outside them - a tapped notification - and
+/// cannot stop to ask.
+final Map<Route<dynamic>, bool Function()> unsavedWork = {};
+
+/// Whether closing [route] would lose something.
+bool holdsUnsavedWork(Route<dynamic> route) =>
+    unsavedWork[route]?.call() ?? false;
 
 /// A labelled group of rows, and the unit a settings page is built from.
 class SettingsSection extends StatefulWidget {

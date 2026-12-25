@@ -9,6 +9,8 @@
 // no-op used elsewhere, because these tests care about what a write then a
 // read actually round-trips to, not just that the calls do not throw.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,15 +30,24 @@ Profile _profile(String id) => Profile(
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final fakeKeychain = <String, String>{};
+  final calls = <String>[];
+  var broken = false;
+  Completer<void>? stuck;
 
   setUp(() {
     fakeKeychain.clear();
+    calls.clear();
+    broken = false;
+    stuck = null;
     SharedPreferences.setMockInitialValues({});
     binding.defaultBinaryMessenger.setMockMethodCallHandler(_keychain, (
       call,
     ) async {
       final args = call.arguments as Map<Object?, Object?>;
       final key = args['key'] as String?;
+      calls.add('${call.method} $key');
+      await stuck?.future;
+      if (broken) throw PlatformException(code: 'locked');
       switch (call.method) {
         case 'read':
           return fakeKeychain[key];
@@ -54,6 +65,35 @@ void main() {
 
   tearDown(() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(_keychain, null);
+  });
+
+  group('saving', () {
+    test('does not wait for the keychain to write the network', () async {
+      final store = await ProfileStore.load();
+      stuck = Completer<void>();
+      final saving = store.save(_profile('a'), serverPassword: 'hunter2');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // The app is closed here, with the keychain still asking.
+      expect((await ProfileStore.load()).byId('a'), isNotNull);
+      stuck!.complete();
+      expect(await saving, isTrue);
+    });
+
+    test('says when a password was not kept, and keeps the rest', () async {
+      final store = await ProfileStore.load();
+      broken = true;
+      expect(
+        await store.save(_profile('a'), serverPassword: 'hunter2'),
+        isFalse,
+      );
+      expect((await ProfileStore.load()).byId('a'), isNotNull);
+    });
+
+    test('a new network with no password asks the keychain nothing', () async {
+      final store = await ProfileStore.load();
+      expect(await store.save(_profile('a'), password: ''), isTrue);
+      expect(calls, isEmpty);
+    });
   });
 
   group('server password', () {

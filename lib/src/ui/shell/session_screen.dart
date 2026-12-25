@@ -2053,6 +2053,11 @@ class _CommandSuggestions extends StatelessWidget {
     final t = context.tokens;
     final g = context.layout.gutter;
     if (commands.isEmpty) return const Reveal();
+    final room =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    // The header, the tabs and the message box have to fit as well.
+    final short = room < 500;
 
     return Reveal(
       child: DecoratedBox(
@@ -2066,19 +2071,36 @@ class _CommandSuggestions extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (i, command) in commands.indexed)
-              _SuggestionRow(
-                command: command,
-                highlighted: i == highlighted.clamp(0, commands.length - 1),
-                onTap: () => onPick(command),
+            // At most a share of what is left above the keyboard. With large
+            // text, or a phone on its side, all of them together are taller than
+            // the screen.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: room * (short ? 0.25 : 0.4),
               ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(g, 4, g, 7),
-              child: Text(
-                '↑↓ to choose · Tab or Enter to complete · Esc to dismiss',
-                style: TextStyle(color: t.faint, fontSize: 10.5),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (i, command) in commands.indexed)
+                      _SuggestionRow(
+                        command: command,
+                        highlighted:
+                            i == highlighted.clamp(0, commands.length - 1),
+                        onTap: () => onPick(command),
+                      ),
+                  ],
+                ),
               ),
             ),
+            if (!short)
+              Padding(
+                padding: EdgeInsets.fromLTRB(g, 4, g, 7),
+                child: Text(
+                  '↑↓ to choose · Tab or Enter to complete · Esc to dismiss',
+                  style: TextStyle(color: t.faint, fontSize: 10.5),
+                ),
+              ),
           ],
         ),
       ),
@@ -2103,6 +2125,12 @@ class _SuggestionRow extends StatelessWidget {
     // Less the two points the selection rule takes, so the command name
     // starts on the same line as the messages above it either way.
     final g = context.layout.gutter;
+    if (highlighted) {
+      // The arrow keys can move past the end of what fits.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) Scrollable.ensureVisible(context);
+      });
+    }
     return Touchable(
       onTap: onTap,
       builder: (context, touch) => AnimatedContainer(
@@ -2131,9 +2159,12 @@ class _SuggestionRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 7),
-            Text(
-              command.usage,
-              style: TextStyle(color: t.faint, fontSize: 11.5),
+            Flexible(
+              child: Text(
+                command.usage,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: t.faint, fontSize: 11.5),
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(

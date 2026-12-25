@@ -139,6 +139,30 @@ void main() {
     protocol: NetworkProtocol.xmpp,
   );
 
+  group('closing', () {
+    testWidgets('the X asks before throwing away what was typed', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'Nickname', 'someone');
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard your changes?'), findsOneWidget);
+      expect(unsavedWork.values.single(), isTrue);
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add a network'), findsNothing);
+      expect(unsavedWork, isEmpty);
+    });
+
+    testWidgets('and closes at once when nothing was', (tester) async {
+      await open(tester);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add a network'), findsNothing);
+    });
+  });
+
   group('adding', () {
     testWidgets('offers the choice, and IRC is what is shown first', (
       tester,

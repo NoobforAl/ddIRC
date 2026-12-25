@@ -445,7 +445,15 @@ class ProfileStore extends ChangeNotifier {
   /// `nickservPassword` distinguishes three cases: null leaves whatever is
   /// stored alone (so editing a profile does not silently wipe a credential),
   /// an empty string clears it, and anything else replaces it.
-  Future<void> save(
+  ///
+  /// The profile is written first. The keychain can take its time, or ask for a
+  /// passphrase, and an app that was closed meanwhile came back without the
+  /// network at all.
+  ///
+  /// Answers whether every secret given was stored. The profile is saved either
+  /// way, and whoever asked has to say so: a password that silently was not kept
+  /// is a login that fails later for no visible reason.
+  Future<bool> save(
     Profile profile, {
     String? password,
     String? proxyPassword,
@@ -459,34 +467,30 @@ class ProfileStore extends ChangeNotifier {
       _profiles = [..._profiles]..[index] = profile;
     }
     notifyListeners();
-
-    if (password != null) {
-      await _writeSecret(_secretPrefix, profile.id, password);
-    }
-    if (proxyPassword != null) {
-      await _writeSecret(_proxySecretPrefix, profile.id, proxyPassword);
-    }
-    if (serverPassword != null) {
-      await _writeSecret(_serverPassPrefix, profile.id, serverPassword);
-    }
-    if (nickservPassword != null) {
-      await _writeSecret(_nickservPrefix, profile.id, nickservPassword);
-    }
-    // A profile with nothing that can use a password - an IRC network with no
-    // SASL account - cannot use one; drop any that a
-    // previous configuration left behind rather than keeping an orphan. The
-    // same goes for a proxy that no longer authenticates, or is no longer
-    // this profile's own. The server password and NickServ password have no
-    // such companion field to check against — each stands on its own — so
-    // there is nothing to auto-clear for either.
-    if (!profile.usesPassword) {
-      await _writeSecret(_secretPrefix, profile.id, '');
-    }
-    if (!profile.usesProxyAuth) {
-      await _writeSecret(_proxySecretPrefix, profile.id, '');
-    }
-
     await _write();
+
+    // Nothing is stored under an id that did not exist until now, so there is
+    // nothing to clear. Not worth asking a keychain that may be locked.
+    final isNew = index == -1;
+    var kept = true;
+    for (final (prefix, value) in [
+      // A profile with nothing that can use a password - an IRC network with no
+      // SASL account - cannot use one; drop any that a previous configuration
+      // left behind rather than keeping an orphan. The same goes for a proxy
+      // that no longer authenticates, or is no longer this profile's own. The
+      // server password and NickServ password have no such companion field to
+      // check against — each stands on its own — so there is nothing to
+      // auto-clear for either.
+      (_secretPrefix, profile.usesPassword ? password : ''),
+      (_proxySecretPrefix, profile.usesProxyAuth ? proxyPassword : ''),
+      (_serverPassPrefix, serverPassword),
+      (_nickservPrefix, nickservPassword),
+    ]) {
+      if (value == null || (isNew && value.isEmpty)) continue;
+      final done = await _writeSecret(prefix, profile.id, value);
+      if (value.isNotEmpty && !done) kept = false;
+    }
+    return kept;
   }
 
   Future<void> remove(String id) async {
@@ -523,7 +527,7 @@ class ProfileStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _writeSecret(String prefix, String id, String value) async {
+  Future<bool> _writeSecret(String prefix, String id, String value) async {
     final key = '$prefix$id';
     try {
       if (value.isEmpty) {
@@ -531,10 +535,12 @@ class ProfileStore extends ChangeNotifier {
       } else {
         await _secrets.write(key: key, value: value);
       }
+      return true;
     } catch (e) {
       // Failing to store a password must not lose the profile itself; the
       // user is told at the point of failure by the editor.
       debugPrint('could not store credential: $e');
+      return false;
     }
   }
 

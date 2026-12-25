@@ -76,6 +76,9 @@ class AppSettings extends ChangeNotifier {
   /// conversation goes back to.
   static const _kMuteUntilPrefix = 'muteUntil.';
 
+  /// What a conversation muted without end was set to before.
+  static const _kBeforeMutePrefix = 'beforeMute.';
+
   /// People whose lines are hidden in channels, without blocking them.
   static const _kMutedNickPrefix = 'mutedNick.';
 
@@ -376,8 +379,13 @@ class AppSettings extends ChangeNotifier {
   /// [NotifyLevel.none] level itself.
   void muteFor(String profileId, String conversation, Duration? duration) {
     if (duration == null) {
-      _clearMuteUntil(_notifyKey(profileId, conversation));
+      final key = _notifyKey(profileId, conversation);
+      _clearMuteUntil(key);
+      final before = notifyFor(profileId, conversation);
       setNotifyFor(profileId, conversation, NotifyLevel.none);
+      if (before != NotifyLevel.none) {
+        _prefs?.setString('$_kBeforeMutePrefix$key', before.name);
+      }
       return;
     }
     final key = _notifyKey(profileId, conversation);
@@ -385,6 +393,25 @@ class AppSettings extends ChangeNotifier {
     _muteUntil[key] = until;
     _prefs?.setInt('$_kMuteUntilPrefix$key', until);
     _scheduleMuteExpiry();
+    notifyListeners();
+  }
+
+  /// End a mute of either kind, and go back to the level it covered: a channel
+  /// set to mentions only does not come back asking about every message.
+  void unmute(String profileId, String conversation) {
+    final key = _notifyKey(profileId, conversation);
+    _clearMuteUntil(key);
+    _scheduleMuteExpiry();
+    if (notifyFor(profileId, conversation) == NotifyLevel.none) {
+      final before = _prefs?.getString('$_kBeforeMutePrefix$key');
+      setNotifyFor(
+        profileId,
+        conversation,
+        before == NotifyLevel.mentions.name
+            ? NotifyLevel.mentions
+            : NotifyLevel.all,
+      );
+    }
     notifyListeners();
   }
 
@@ -453,6 +480,7 @@ class AppSettings extends ChangeNotifier {
       notifyListeners();
     }
     if (notifyFor(profileId, conversation) == level) return;
+    _prefs?.remove('$_kBeforeMutePrefix$key');
     if (level == NotifyLevel.all) {
       _notify.remove(key);
       _prefs?.remove('$_kNotifyPrefix$key');
@@ -530,6 +558,7 @@ class AppSettings extends ChangeNotifier {
     for (final key in levels) {
       _notify.remove(key);
       await _prefs?.remove('$_kNotifyPrefix$key');
+      await _prefs?.remove('$_kBeforeMutePrefix$key');
       changed = true;
     }
 

@@ -31,6 +31,7 @@ import 'src/ui/shell/app_lock_gate.dart';
 import 'src/ui/platform/background.dart';
 import 'src/ui/shell/boot_screen.dart';
 import 'src/ui/platform/notification_router.dart';
+import 'src/ui/settings/settings_chrome.dart' show holdsUnsavedWork;
 import 'src/ui/shell/system_bars.dart';
 import 'src/ui/shell/window_chrome.dart';
 import 'src/ui/shell/workspace_screen.dart';
@@ -206,10 +207,9 @@ class _DdIrcAppState extends State<DdIrcApp> with WidgetsBindingObserver {
     final session = _workspace.sessionFor(profileId);
     if (session == null) return;
     // Whatever was open is in front of what was asked for. Except something
-    // with unsaved changes, which says so by refusing to be closed.
+    // with unsaved changes, which are worth more than getting there at once.
     _navigator.currentState?.popUntil(
-      (route) =>
-          route.isFirst || route.popDisposition == RoutePopDisposition.doNotPop,
+      (route) => route.isFirst || holdsUnsavedWork(route),
     );
     _workspace.select(profileId);
     session.select(conversation);

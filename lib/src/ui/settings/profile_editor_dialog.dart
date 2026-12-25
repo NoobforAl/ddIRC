@@ -165,6 +165,11 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
 
   bool get _isNew => widget.profile == null;
 
+  /// Made once, so that saving a second time replaces the first.
+  late final String _id = widget.profile?.id ?? ProfileStore.newId();
+
+  Route<dynamic>? _route;
+
   /// Which protocol this account speaks.
   ///
   /// Chosen when adding and not offered again afterwards: switching a saved
@@ -180,7 +185,25 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   late final Map<_Input, String> _opened;
 
   /// Whether leaving now would throw away something the user typed.
+  ///
+  /// Not once it has been saved, which it can have been with the dialog still
+  /// open: see [_save].
   bool get _dirty =>
+      !_saved &&
+      (_changed || _proxy.passwordTouched || _proxyFields() != _openedProxy);
+
+  bool _saved = false;
+
+  /// The proxy form as one value, to compare with what it opened with.
+  String _proxyFields() => ProxyField.values
+      .where((f) => f != ProxyField.password)
+      .map(_proxy.text)
+      .join('\n');
+  late final String _openedProxy;
+
+  bool get _changed =>
+      _proxyMode != (widget.profile?.proxyMode ?? ProxyMode.followDefault) ||
+      _personaId != widget.profile?.personaId ||
       _protocol != (widget.profile?.protocol ?? NetworkProtocol.irc) ||
       _autoConnect != (widget.profile?.autoConnect ?? false) ||
       _fields.entries.any((e) => e.value.text != _opened[e.key]);
@@ -231,6 +254,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   void initState() {
     super.initState();
     _opened = {for (final e in _fields.entries) e.key: e.value.text};
+    _openedProxy = _proxyFields();
     // Open from the start when this profile already has an answer in there.
     // A disclosure that hides a setting the user themselves configured is a
     // setting they will conclude has been lost.
@@ -248,6 +272,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
       entry.value.addListener(() {
         if (!mounted) return;
         setState(() {
+          _saved = false;
           _errors.remove(entry.key);
           if (_secretInputs.contains(entry.key)) {
             _touchedSecrets.add(entry.key);
@@ -281,6 +306,8 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final route = _route ??= ModalRoute.of(context);
+    if (route != null) unsavedWork[route] = () => _dirty;
     final profile = widget.profile;
     if (profile == null || _askedTheKeychain) return;
     _askedTheKeychain = true;
@@ -310,6 +337,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
 
   @override
   void dispose() {
+    unsavedWork.remove(_route);
     for (final c in _fields.values) {
       c.dispose();
     }
@@ -392,7 +420,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     final host = _text(_Input.host);
     final name = _text(_Input.name);
     return Profile(
-      id: widget.profile?.id ?? ProfileStore.newId(),
+      id: _id,
       // An unnamed profile takes the host, so the rail always has something
       // to show and the user is never forced to invent a label.
       name: name.isEmpty ? host : name,
@@ -445,8 +473,9 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     String? touched(_Input field) =>
         _touchedSecrets.contains(field) ? _fields[field]!.text : null;
 
+    final bool kept;
     try {
-      await store.save(
+      kept = await store.save(
         _build(),
         password: touched(_Input.password),
         proxyPassword: _proxyMode == ProxyMode.custom
@@ -466,6 +495,17 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     }
 
     if (!mounted) return;
+    if (!kept) {
+      setState(() {
+        _busy = false;
+        _saved = true;
+        _testFailed = true;
+        _testNote =
+            'Saved, but this device would not store the password. Save again '
+            'to retry, or close this and type it when it is needed.';
+      });
+      return;
+    }
     Navigator.of(context).pop(
       thenConnect
           ? ProfileEditorResult.savedAndConnect
@@ -968,7 +1008,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
     final address = _text(_Input.nick);
     final name = _text(_Input.name);
     return Profile(
-      id: widget.profile?.id ?? ProfileStore.newId(),
+      id: _id,
       protocol: NetworkProtocol.xmpp,
       // An unnamed account takes its address, so the rail always has something
       // to show.

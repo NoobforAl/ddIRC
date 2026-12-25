@@ -46,7 +46,11 @@ void main() {
       });
 
       test('faint text is still visible (3:1, for incidental text)', () {
-        expect(_contrast(t.faint, t.bg), greaterThanOrEqualTo(3));
+        // Everywhere it is drawn, not only on the ground: cards and the row
+        // under the pointer are closer to it.
+        for (final ground in [t.bg, t.surface, t.surfaceHover, t.bubble]) {
+          expect(_contrast(t.faint, ground), greaterThanOrEqualTo(3));
+        }
       });
 
       test('a bubble is a shape on the ground without a border', () {

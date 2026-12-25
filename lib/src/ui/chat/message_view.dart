@@ -458,7 +458,9 @@ class _MessageViewState extends State<MessageView> {
       var arrived = 0;
       var spoke = false;
       final mentioned = <ChatLine>[];
-      if (_lastLine != null) {
+      // Only when the last one is still there to count from. Deleting the newest
+      // message takes it away, and everything was then counted as new.
+      if (_lastLine != null && all.contains(_lastLine)) {
         for (var i = all.length - 1; i >= 0; i--) {
           if (identical(all[i], _lastLine)) break;
           if (all[i].isSystem) continue;

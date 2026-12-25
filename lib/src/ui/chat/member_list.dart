@@ -142,6 +142,7 @@ class _MemberListState extends State<MemberList> {
                     icon: const Icon(Icons.close, size: 18),
                     color: t.muted,
                     visualDensity: VisualDensity.compact,
+                    tooltip: 'Close the member list',
                   ),
               ],
             ),
