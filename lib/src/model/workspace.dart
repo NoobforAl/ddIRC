@@ -31,6 +31,7 @@ class Workspace extends ChangeNotifier {
     required this.proxies,
     this.onLine,
     this.onRead,
+    this.inFront,
   }) {
     // Tor's comings and goings arrive this way too: [ProxySettings] forwards
     // them.
@@ -52,6 +53,23 @@ class Workspace extends ChangeNotifier {
 
   /// The same, for a conversation being opened and therefore seen.
   final void Function(SessionModel, Conversation)? onRead;
+
+  /// Whether somebody is looking at the app at all: in front, and not locked.
+  /// Given from above for the reason [onLine] is.
+  final bool Function()? inFront;
+
+  bool get _inFront => inFront?.call() ?? true;
+
+  /// The app came back to the front, or was unlocked. What is on screen now has
+  /// been seen.
+  void lookedAt() {
+    if (_inFront) active?.lookedAt();
+  }
+
+  /// Networks whose server has let them in, as against ones still trying.
+  int get onlineCount => _sessions.values
+      .where((s) => s.status is ConnectionStatus_Connected)
+      .length;
 
   /// The app-wide proxy, listened to for as long as this lives.
   final ProxySettings proxies;
@@ -90,7 +108,10 @@ class Workspace extends ChangeNotifier {
   /// conversation you are reading leaves both numbers at zero — it is already
   /// read — so forwarding it repainted every network mark, the profile list
   /// and the whole session subtree to show nothing that had changed.
-  final Map<String, (int, int)> _badges = {};
+  ///
+  /// With them, whether it is connected at all, which is what the tray and the
+  /// background notification count.
+  final Map<String, (int, int, bool)> _badges = {};
 
   /// Held so it can be removed again. `addListener(notifyListeners)` could be
   /// undone by name; a closure cannot.
@@ -99,14 +120,20 @@ class Workspace extends ChangeNotifier {
   /// Forward this session's news to the workspace, but only the part of it
   /// the workspace draws.
   VoidCallback _watch(String profileId, SessionModel session) {
+    (int, int, bool) read() => (
+      session.totalUnread,
+      session.totalMentions,
+      session.status is ConnectionStatus_Connected,
+    );
+
     void forward() {
-      final badge = (session.totalUnread, session.totalMentions);
+      final badge = read();
       if (_badges[profileId] == badge) return;
       _badges[profileId] = badge;
       notifyListeners();
     }
 
-    _badges[profileId] = (session.totalUnread, session.totalMentions);
+    _badges[profileId] = read();
     _forwarders[profileId] = forward;
     session.addListener(forward);
     return forward;
@@ -131,6 +158,7 @@ class Workspace extends ChangeNotifier {
   void select(String profileId) {
     if (!_sessions.containsKey(profileId)) return;
     _active = profileId;
+    lookedAt();
     notifyListeners();
   }
 
@@ -284,6 +312,7 @@ class Workspace extends ChangeNotifier {
         onRead: onRead == null
             ? null
             : (conversation) => onRead!(session, conversation),
+        inView: () => _active == profile.id && _inFront,
       )..start();
       // One listener per session, forwarded so the whole workspace repaints
       // when any network has news — that is what the rail badges read, and
@@ -327,6 +356,7 @@ class Workspace extends ChangeNotifier {
       // Fall back to whatever else is still connected, so disconnecting one
       // network never leaves the user staring at nothing while others are up.
       _active = _sessions.keys.isEmpty ? null : _sessions.keys.last;
+      lookedAt();
     }
     notifyListeners();
   }

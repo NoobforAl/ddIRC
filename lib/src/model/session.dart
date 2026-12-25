@@ -367,6 +367,7 @@ class SessionModel extends ChangeNotifier {
     this.isXmpp = false,
     this.onLine,
     this.onRead,
+    this.inView,
     Future<BigInt?> Function(String filename, String from, BigInt? size)?
     partialLookup,
   }) : _nick = config.nickname,
@@ -394,6 +395,33 @@ class SessionModel extends ChangeNotifier {
   /// on the desktop while the phone is in a pocket is exactly the case where
   /// one screen has to take back what another is still showing.
   final void Function(Conversation)? onRead;
+
+  /// Whether this network is the one the user is looking at, if anyone knows.
+  ///
+  /// The open conversation of a network behind another one, or of an app that is
+  /// not in front, is not being read. Without this a message arriving there was
+  /// marked read on the spot, and nobody was told about it.
+  final bool Function()? inView;
+
+  /// Whether [conversation] is on screen in front of somebody.
+  bool isViewing(Conversation conversation) =>
+      identical(conversation, active) && _inView;
+
+  bool get _inView => inView?.call() ?? true;
+
+  /// The user is looking at this network again: what came into the open
+  /// conversation meanwhile has now been seen.
+  void lookedAt() {
+    final conversation = active;
+    if (conversation != null) _seen(conversation);
+  }
+
+  void _seen(Conversation conversation) {
+    conversation.markRead();
+    _rememberRead(conversation);
+    onRead?.call(conversation);
+    notifyListeners();
+  }
 
   final BigInt connectionId;
 
@@ -730,6 +758,9 @@ class SessionModel extends ChangeNotifier {
   /// The channels the server has us in, by key, since it last welcomed us.
   final Set<String> _joined = {};
 
+  /// The channels the user has asked to leave, until the server confirms.
+  final Set<String> _leaving = {};
+
   /// Stop waiting out the reconnect backoff and try again now.
   ///
   /// The connection, and with it the scrollback, survives — this wakes the
@@ -1062,11 +1093,7 @@ class SessionModel extends ChangeNotifier {
       _conversations[previous]?.unreadMarker = null;
     }
     _active = key;
-    final conversation = _conversations[key]!;
-    conversation.markRead();
-    _rememberRead(conversation);
-    onRead?.call(conversation);
-    notifyListeners();
+    _seen(_conversations[key]!);
   }
 
   /// Mark [name] as read without opening it — from the list's menu, for a
@@ -1109,7 +1136,7 @@ class SessionModel extends ChangeNotifier {
       // marker: opening it again from the list should still say where to start.
       _conversations[key]!.unreadMarker = null;
       _active = _tabs.isEmpty ? null : _tabs[index.clamp(0, _tabs.length - 1)];
-      if (_active != null) _conversations[_active]!.markRead();
+      if (_active != null) return _seen(_conversations[_active]!);
     }
     notifyListeners();
   }
@@ -1127,7 +1154,7 @@ class SessionModel extends ChangeNotifier {
       pending: pending,
       openTab: openTab,
     );
-    final isActive = _key(name) == _active;
+    final isActive = isViewing(conversation);
     conversation.add(
       line,
       active: isActive,
@@ -1241,6 +1268,7 @@ class SessionModel extends ChangeNotifier {
         _network = network;
         _auth = auth;
         _joined.clear();
+        _leaving.clear();
         _logConnection('registered on ${network ?? 'server'} as $nick');
         if (auth is AuthOutcome_NickServFallback) {
           _logConnection('SASL unavailable (${auth.reason}) — used NickServ');
@@ -1434,7 +1462,15 @@ class SessionModel extends ChangeNotifier {
       ):
         if (isSelf) {
           _joined.remove(_key(channel));
+          final asked = _leaving.remove(_key(channel));
           _close(channel);
+          // Somebody else's doing, and the conversation it would be said in has
+          // just gone from the screen.
+          if (!asked) {
+            final why = 'You are no longer in $channel${_reason(reason)}.';
+            _logConnection(why);
+            raiseNotice(Notice.warning(why));
+          }
         } else {
           _addLine(
             channel,
@@ -1767,6 +1803,8 @@ class SessionModel extends ChangeNotifier {
         _tabs.add(_active!);
         _invalidateLists();
       }
+      // What takes its place is on screen now, and so has been seen.
+      if (_active != null && _inView) _seen(_conversations[_active]!);
     }
   }
 
@@ -1960,13 +1998,18 @@ class SessionModel extends ChangeNotifier {
   }
 
   /// Leave a channel. The conversation closes when the server confirms.
-  Future<String?> leave(String channel, {String? reason}) => _run(
-    () => core.part_(
-      id: connectionId,
-      channel: channel,
-      reason: (reason == null || reason.trim().isEmpty) ? null : reason.trim(),
-    ),
-  );
+  Future<String?> leave(String channel, {String? reason}) {
+    _leaving.add(_key(channel));
+    return _run(
+      () => core.part_(
+        id: connectionId,
+        channel: channel,
+        reason: (reason == null || reason.trim().isEmpty)
+            ? null
+            : reason.trim(),
+      ),
+    );
+  }
 
   /// Run one core call, turning a failure into a string the UI can show.
   static Future<String?> _run(Future<void> Function() action) async {
@@ -2099,11 +2142,7 @@ class SessionModel extends ChangeNotifier {
         case SlashCommand.part:
           final target = active;
           if (target == null) return 'not in a channel';
-          await core.part_(
-            id: connectionId,
-            channel: target.name,
-            reason: argument.isEmpty ? null : argument,
-          );
+          return await leave(target.name, reason: argument);
         case SlashCommand.nick:
           if (argument.isEmpty) return usage();
           await core.setNick(id: connectionId, nick: argument);

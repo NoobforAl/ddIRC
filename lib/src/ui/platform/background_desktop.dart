@@ -191,7 +191,7 @@ class BackgroundPresence with WindowListener implements BackgroundKeeper {
   }
 
   Future<void> _refreshTooltip() async {
-    final text = trayTooltip(workspace.sessions.length);
+    final text = trayTooltip(workspace.onlineCount);
     if (text == _tooltip) return;
     _tooltip = text;
     _icon?.setTooltip(text);

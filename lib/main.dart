@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemNavigator;
 
 import 'src/model/first_run.dart';
 import 'src/model/mcp.dart';
@@ -168,14 +169,20 @@ class DdIrcApp extends StatefulWidget {
   State<DdIrcApp> createState() => _DdIrcAppState();
 }
 
-class _DdIrcAppState extends State<DdIrcApp> {
+class _DdIrcAppState extends State<DdIrcApp> with WidgetsBindingObserver {
   late final Workspace _workspace = Workspace(
     profiles: widget.profiles,
     settings: widget.settings,
     proxies: widget.proxies,
     onLine: _notifications.router.onLine,
     onRead: _notifications.router.onRead,
+    inFront: () =>
+        _notifications.presence.inForeground && !widget.appLock.locked.value,
   );
+
+  /// Set once the core has loaded, which is when there is something to lock.
+  /// Before that a failed start still shows its retry screen.
+  final _started = ValueNotifier<bool>(false);
 
   /// Being told about a message while ddIRC is not the thing in front.
   ///
@@ -198,6 +205,12 @@ class _DdIrcAppState extends State<DdIrcApp> {
   void _openConversation(String profileId, String conversation) {
     final session = _workspace.sessionFor(profileId);
     if (session == null) return;
+    // Whatever was open is in front of what was asked for. Except something
+    // with unsaved changes, which says so by refusing to be closed.
+    _navigator.currentState?.popUntil(
+      (route) =>
+          route.isFirst || route.popDisposition == RoutePopDisposition.doNotPop,
+    );
     _workspace.select(profileId);
     session.select(conversation);
   }
@@ -265,6 +278,9 @@ class _DdIrcAppState extends State<DdIrcApp> {
     super.initState();
     widget.mcp.attach(_workspace, locked: widget.appLock.locked);
     widget.mcp.pending.addListener(_onAgentRequest);
+    WidgetsBinding.instance.addObserver(this);
+    _notifications.presence.addListener(_workspace.lookedAt);
+    widget.appLock.locked.addListener(_workspace.lookedAt);
     // Not awaited, and nothing waits on it: this arranges what a later close
     // will do, and nothing can be closed before the first frame.
     unawaited(_background.start());
@@ -272,6 +288,18 @@ class _DdIrcAppState extends State<DdIrcApp> {
     // something the first frame should wait behind, and a message cannot
     // arrive before there is a connection to carry it.
     unawaited(_notifications.start());
+  }
+
+  /// Back, while locked, leaves the app.
+  ///
+  /// Heard here because this is registered before the navigator is, and so is
+  /// asked first. The navigator would close the dialog under the lock screen,
+  /// or ask about its unsaved changes where nobody can see the question.
+  @override
+  Future<bool> didPopRoute() async {
+    if (!widget.appLock.locked.value) return false;
+    await SystemNavigator.pop();
+    return true;
   }
 
   /// Bring up the core, then start the connections that were asked for.
@@ -302,10 +330,15 @@ class _DdIrcAppState extends State<DdIrcApp> {
     // Nothing waits on it: an agent that connects a moment later finds it.
     unawaited(widget.mcp.startIfEnabled());
     unawaited(_workspace.connectAutomatic());
+    _started.value = true;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifications.presence.removeListener(_workspace.lookedAt);
+    widget.appLock.locked.removeListener(_workspace.lookedAt);
+    _started.dispose();
     _themeMode.dispose();
     widget.mcp.pending.removeListener(_onAgentRequest);
     widget.mcp.dispose();
@@ -356,22 +389,24 @@ class _DdIrcAppState extends State<DdIrcApp> {
                         themeMode: mode,
                         // Wrapping here rather than per screen means every route —
                         // and every dialog on the root navigator — sits under one
-                        // frame.
+                        // frame, and under the lock. The lock used to be inside
+                        // the first route, so a dialog left open was in front
+                        // of it.
                         builder: (context, child) => SystemBars(
                           child: WindowFrame(
-                            child: child ?? const SizedBox.shrink(),
+                            child: AppLockGate(
+                              active: _started,
+                              child: child ?? const SizedBox.shrink(),
+                            ),
                           ),
                         ),
                         // Inside MaterialApp rather than around it, so the splash
                         // is themed and cross-fades into the app. The scopes stay
                         // above it, because dialogs are routes and must reach
-                        // them. The lock gate sits inside what the splash
-                        // reveals rather than around it, so a failed core load
-                        // still shows the existing retry screen unlocked.
+                        // them.
                         home: BootScreen(
                           load: _start,
-                          builder: (context) =>
-                              const AppLockGate(child: WorkspaceScreen()),
+                          builder: (context) => const WorkspaceScreen(),
                         ),
                       ),
                     ),

@@ -250,7 +250,7 @@ class ForegroundService implements BackgroundKeeper {
     final wanted = settings.runInBackground;
     if (wanted && !_running) {
       await _askAboutNotifications();
-      _status = connectionSummary(workspace.sessions.length);
+      _status = connectionSummary(workspace.onlineCount);
       await _invoke<void>('start', {'status': _status});
       _running = true;
     } else if (!wanted && _running) {
@@ -263,7 +263,7 @@ class ForegroundService implements BackgroundKeeper {
   }
 
   Future<void> _refreshStatus() async {
-    final text = connectionSummary(workspace.sessions.length);
+    final text = connectionSummary(workspace.onlineCount);
     if (text == _status) return;
     _status = text;
     await _invoke<void>('update', {'status': text});

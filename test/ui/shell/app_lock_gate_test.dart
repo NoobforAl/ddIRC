@@ -52,6 +52,85 @@ Future<void> _pump(
 }
 
 void main() {
+  group('over the whole app', () {
+    Future<GlobalKey<NavigatorState>> pumpApp(
+      WidgetTester tester,
+      AppLockSettings settings, {
+      ValueNotifier<bool>? active,
+    }) async {
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        AppLockScope(
+          settings: settings,
+          child: MaterialApp(
+            navigatorKey: navigator,
+            theme: Tokens.themeFor(Tokens.dark),
+            builder: (context, child) => AppLockGate(
+              active: active,
+              biometrics: Biometrics.fake((_) async => false),
+              child: child!,
+            ),
+            home: const Scaffold(body: Text(_child)),
+          ),
+        ),
+      );
+      return navigator;
+    }
+
+    testWidgets('a dialog left open is covered, and takes no typing', (
+      tester,
+    ) async {
+      final active = ValueNotifier(false);
+      final settings = await _settings(enabled: true);
+      final navigator = await pumpApp(tester, settings, active: active);
+      final typed = TextEditingController();
+      var presses = 0;
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => AlertDialog(
+            content: TextField(controller: typed, autofocus: true),
+            actions: [
+              TextButton(onPressed: () => presses++, child: const Text('OK')),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final ok = tester.getCenter(find.text('OK'));
+      expect(FocusManager.instance.primaryFocus?.context, isNotNull);
+
+      active.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text(_locked), findsOneWidget);
+      await tester.tapAt(ok);
+      expect(presses, 0, reason: 'the lock is in front of the dialog');
+      expect(
+        find.descendant(
+          of: find.byType(TextField),
+          matching: find.byWidgetPredicate(
+            (w) => w is EditableText && w.focusNode.hasFocus,
+          ),
+        ),
+        findsNothing,
+      );
+      expect(find.semantics.byLabel('OK'), findsNothing);
+    });
+
+    testWidgets('nothing is locked before the app has started', (tester) async {
+      final active = ValueNotifier(false);
+      final settings = await _settings(enabled: true);
+      await pumpApp(tester, settings, active: active);
+      await tester.pumpAndSettle();
+      expect(find.text(_locked), findsNothing);
+      expect(settings.locked.value, isFalse);
+      active.value = true;
+      await tester.pump();
+      expect(find.text(_locked), findsOneWidget);
+      expect(settings.locked.value, isTrue);
+    });
+  });
+
   testWidgets('disabled: the child renders immediately, no lock ever shown', (
     tester,
   ) async {
