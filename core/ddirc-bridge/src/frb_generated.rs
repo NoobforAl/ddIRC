@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 645850099;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1269733568;
 
 // Section: executor
 
@@ -2195,6 +2195,36 @@ fn wire__crate__api__client__test_connection_xmpp_impl(
         },
     )
 }
+fn wire__crate__api__tor__tor_parse_bridges_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "tor_parse_bridges",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_text = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, String>((move || {
+                let output_ok = crate::api::tor::tor_parse_bridges(api_text)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__tor__tor_port_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2279,10 +2309,11 @@ fn wire__crate__api__tor__tor_start_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_data_dir = <String>::sse_decode(&mut deserializer);
+            let api_bridges = <Option<Vec<String>>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
-                    let output_ok = crate::api::tor::tor_start(api_data_dir)?;
+                    let output_ok = crate::api::tor::tor_start(api_data_dir, api_bridges)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3303,6 +3334,17 @@ impl SseDecode for Option<u8> {
     }
 }
 
+impl SseDecode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<u8>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3795,11 +3837,11 @@ fn pde_ffi_dispatcher_primary_impl(
         62 => {
             wire__crate__api__client__test_connection_xmpp_impl(port, ptr, rust_vec_len, data_len)
         }
-        63 => wire__crate__api__tor__tor_port_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__tor__tor_start_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__tor__tor_status_stream_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__tor__tor_stop_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__client__whois_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__tor__tor_port_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__tor__tor_start_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__tor__tor_status_stream_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__tor__tor_stop_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__client__whois_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3814,7 +3856,8 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         9 => wire__crate__api__client__default_tls_port_impl(ptr, rust_vec_len, data_len),
         45 => wire__crate__api__store__store_is_open_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__client__tor_socks_port_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__tor__tor_parse_bridges_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__client__tor_socks_port_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5566,6 +5609,16 @@ impl SseEncode for Option<u8> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <u8>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<String>>::sse_encode(value, serializer);
         }
     }
 }

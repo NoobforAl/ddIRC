@@ -24,8 +24,23 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// `data_dir` is where Tor keeps its state and its directory cache. It must be
 /// the app's own private storage: the cache is not secret, but the guard list
 /// is a record of how this machine reaches the network.
-Future<TorEndpoint> torStart({required String dataDir}) =>
-    RustLib.instance.api.crateApiTorTorStart(dataDir: dataDir);
+///
+/// `bridges` is null for the public relays. A list is used and nothing else is;
+/// one that cannot be used, an empty one included, is an error and Tor does not
+/// start.
+Future<TorEndpoint> torStart({
+  required String dataDir,
+  List<String>? bridges,
+}) => RustLib.instance.api.crateApiTorTorStart(
+  dataDir: dataDir,
+  bridges: bridges,
+);
+
+/// Take pasted text apart into bridges, or say which line is wrong and why.
+///
+/// The message names the line by number and does not repeat it.
+List<String> torParseBridges({required String text}) =>
+    RustLib.instance.api.crateApiTorTorParseBridges(text: text);
 
 /// Stop it. Idempotent, so a switch turned off twice is not an error.
 ///

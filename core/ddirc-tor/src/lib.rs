@@ -35,6 +35,7 @@
 //!
 //! [Arti]: https://gitlab.torproject.org/tpo/core/arti
 
+mod bridges;
 mod socks;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -49,6 +50,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tor_rtcompat::PreferredRuntime;
 
+pub use bridges::{parse as parse_bridges, BridgeError};
+
 /// What went wrong starting Tor.
 #[derive(Debug, thiserror::Error)]
 pub enum TorError {
@@ -61,6 +64,9 @@ pub enum TorError {
 
     #[error("Tor could not open a local port to listen on: {0}")]
     Listen(#[source] std::io::Error),
+
+    #[error("Tor was not started, because its bridges cannot be used. {0}")]
+    Bridges(#[from] BridgeError),
 
     #[error("Tor could not be started: {0}")]
     Start(String),
@@ -161,7 +167,14 @@ impl TorService {
     /// Instead the port exists immediately and the client is set to bootstrap
     /// on demand, so a connection made before Tor is ready waits for it rather
     /// than failing. [`status`](Self::status) is how the UI says so.
-    pub async fn start(data_dir: &Path) -> Result<TorService, TorError> {
+    ///
+    /// With `bridges`, Tor is entered through those and nothing else. `None` is
+    /// the public relays; an empty list is an error and not the same thing,
+    /// since whoever asked for bridges has a reason not to be seen without.
+    pub async fn start(
+        data_dir: &Path,
+        bridges: Option<&[String]>,
+    ) -> Result<TorService, TorError> {
         provider();
 
         let state = data_dir.join("tor/state");
@@ -173,9 +186,11 @@ impl TorService {
             })?;
         }
 
-        let config = TorClientConfigBuilder::from_directories(&state, &cache)
-            .build()
-            .map_err(|e| TorError::Start(e.to_string()))?;
+        let mut config = TorClientConfigBuilder::from_directories(&state, &cache);
+        if let Some(lines) = bridges {
+            bridges::apply(&mut config, lines)?;
+        }
+        let config = config.build().map_err(|e| TorError::Start(e.to_string()))?;
 
         let runtime = PreferredRuntime::current().map_err(|e| TorError::Start(e.to_string()))?;
         let client = TorClient::with_runtime(runtime)
@@ -326,7 +341,7 @@ mod tests {
         dir.push("ddirc-tor-test-start");
         let _ = std::fs::remove_dir_all(&dir);
 
-        let tor = match TorService::start(&dir).await {
+        let tor = match TorService::start(&dir, None).await {
             Ok(tor) => tor,
             // A machine that cannot even create the state directory is not
             // what this is testing.
@@ -346,6 +361,40 @@ mod tests {
         );
 
         tor.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bridge is this test, on loopback. It is enough for Tor to knock: what
+    /// would follow needs a real relay.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn with_a_bridge_tor_goes_in_by_the_bridge() {
+        let dir = std::env::temp_dir().join("ddirc-tor-test-bridge");
+        let _ = std::fs::remove_dir_all(&dir);
+        let bridge = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .expect("a loopback port");
+        let line = format!(
+            "{} 0123456789ABCDEF0123456789ABCDEF01234567",
+            bridge.local_addr().expect("its address")
+        );
+
+        let tor = TorService::start(&dir, Some(&[line]))
+            .await
+            .expect("starts with a bridge");
+        let knock = tokio::time::timeout(std::time::Duration::from_secs(30), bridge.accept()).await;
+        assert!(knock.is_ok(), "Tor never came to the bridge it was given");
+
+        tor.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bridges_that_cannot_be_used_stop_tor_from_starting() {
+        let dir = std::env::temp_dir().join("ddirc-tor-test-no-bridge");
+        for bad in [vec![], vec!["snowflake 192.0.2.3:80 abc".to_owned()]] {
+            let started = TorService::start(&dir, Some(&bad)).await;
+            assert!(matches!(started, Err(TorError::Bridges(_))));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

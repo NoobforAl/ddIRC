@@ -78,6 +78,15 @@ only, and every property below is a deliberate one.
   which keeps the network out and not the other programs on the device. The
   username and password are made up at each start, kept in memory only, and
   stopping Tor closes every connection it was carrying.
+- **With bridges on, Tor is entered through them or not at all.** A list that is
+  empty, broken or unreadable stops Tor from starting instead of falling back to
+  the public relays, and the networks wait. Bridge lines are kept in the
+  platform's secret store, and an error names a line by its number, never its
+  contents. Plain bridges only: they are not on the public list, but they do not
+  disguise the traffic, so a network that inspects it can still tell. Two limits:
+  a fresh install starts Tor on its first launch, before a bridge can be typed in,
+  so open it the first time without a network if that matters; and switching
+  bridges off goes back to the public relays at once.
 - **A server on this machine is dialled directly, and its files are not.** Such a
   connection never leaves the machine, so it needs no proxy. What is on this
   machine may be a bouncer or a tunnel, though, so a file offered or uploaded

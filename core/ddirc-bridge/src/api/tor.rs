@@ -86,7 +86,11 @@ fn service() -> &'static Mutex<Option<TorService>> {
 /// `data_dir` is where Tor keeps its state and its directory cache. It must be
 /// the app's own private storage: the cache is not secret, but the guard list
 /// is a record of how this machine reaches the network.
-pub fn tor_start(data_dir: String) -> Result<TorEndpoint, String> {
+///
+/// `bridges` is null for the public relays. A list is used and nothing else is;
+/// one that cannot be used, an empty one included, is an error and Tor does not
+/// start.
+pub fn tor_start(data_dir: String, bridges: Option<Vec<String>>) -> Result<TorEndpoint, String> {
     let mut guard = service()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -94,11 +98,22 @@ pub fn tor_start(data_dir: String) -> Result<TorEndpoint, String> {
         return Ok(running.into());
     }
     let started = runtime()
-        .block_on(TorService::start(std::path::Path::new(&data_dir)))
+        .block_on(TorService::start(
+            std::path::Path::new(&data_dir),
+            bridges.as_deref(),
+        ))
         .map_err(|e| e.to_string())?;
     let endpoint = TorEndpoint::from(&started);
     *guard = Some(started);
     Ok(endpoint)
+}
+
+/// Take pasted text apart into bridges, or say which line is wrong and why.
+///
+/// The message names the line by number and does not repeat it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn tor_parse_bridges(text: String) -> Result<Vec<String>, String> {
+    ddirc_tor::parse_bridges(&text).map_err(|e| e.to_string())
 }
 
 /// Stop it. Idempotent, so a switch turned off twice is not an error.

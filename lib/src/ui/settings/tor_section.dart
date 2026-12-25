@@ -107,6 +107,126 @@ class _TorSectionState extends State<TorSection> {
           if (tor.failure != null)
             SettingsNote(text: tor.failure!, isError: true),
         ],
+        // Offered with Tor off as well. Somebody who needs one needs it before
+        // Tor is started for the first time, not after.
+        _Bridges(tor: tor),
+      ],
+    );
+  }
+}
+
+/// Entering Tor through relays that are not on the public list.
+class _Bridges extends StatefulWidget {
+  const _Bridges({required this.tor});
+
+  final TorSettings tor;
+
+  @override
+  State<_Bridges> createState() => _BridgesState();
+}
+
+class _BridgesState extends State<_Bridges> {
+  final _lines = TextEditingController();
+
+  /// Switched on here and nothing saved yet, so not in use.
+  bool _open = false;
+  bool _busy = false;
+  String? _error;
+  int _attempt = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.tor.usesBridges) _fill();
+  }
+
+  @override
+  void dispose() {
+    _lines.dispose();
+    super.dispose();
+  }
+
+  Future<void> _fill() async {
+    final saved = await widget.tor.savedBridges();
+    if (mounted && _lines.text.isEmpty) _lines.text = saved;
+  }
+
+  Future<void> _switch(bool on) async {
+    setState(() {
+      _open = on;
+      _error = null;
+    });
+    if (on) {
+      await _fill();
+    } else {
+      await _run(() async {
+        await widget.tor.stopUsingBridges();
+        return null;
+      });
+    }
+  }
+
+  Future<void> _use() => _run(() => widget.tor.useBridges(_lines.text));
+
+  Future<void> _run(Future<String?> Function() step) async {
+    setState(() => _busy = true);
+    final error = await step();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+      if (error != null) _attempt++;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final using = widget.tor.usesBridges;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSwitch(
+          label: 'Use bridges',
+          description:
+              'A bridge is a way into Tor that is not on the public list, for '
+              'when Tor is blocked or you would rather not be seen using it. '
+              'With this on, Tor is entered through your bridges and nothing '
+              'else. ddIRC takes plain bridges only: they do not disguise the '
+              'traffic, so a network that looks closely can still recognise '
+              'and block it. obfs4 and Snowflake bridges do not work here. '
+              'Without a bridge saved, Tor has already used the public list '
+              'if it was ever on.',
+          value: using || _open,
+          onChanged: _busy ? (_) {} : _switch,
+        ),
+        if (using || _open) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+            child: SettingsField(
+              controller: _lines,
+              hint: 'One per line: address:port fingerprint',
+              maxLines: 4,
+              enabled: !_busy,
+              error: _error,
+              shakeTick: _attempt,
+            ),
+          ),
+          SettingsNote(
+            text: using
+                ? 'In use. A change takes effect when you save it, and Tor '
+                      'starts again.'
+                : 'Not in use yet. Paste the bridges you were given and save '
+                      'them.',
+          ),
+          SettingsActions(
+            children: [
+              SettingsSecondaryButton(
+                label: _busy ? 'Saving…' : 'Save bridges',
+                onPressed: _busy ? null : _use,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

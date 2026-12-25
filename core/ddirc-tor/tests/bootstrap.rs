@@ -106,7 +106,7 @@ async fn bootstrap(tor: &TorService) -> Duration {
 async fn tor_bootstraps_and_says_how_long_it_took() {
     logging();
     let dir = TempDir::new("bootstrap");
-    let tor = TorService::start(&dir.0)
+    let tor = TorService::start(&dir.0, None)
         .await
         .expect("Tor would not start");
     println!("SOCKS5 on 127.0.0.1:{}", tor.port());
@@ -137,7 +137,7 @@ const CHANNELS: [&str; 2] = ["#oftc", "#debian"];
 async fn the_client_registers_through_the_bundled_tor() {
     logging();
     let dir = TempDir::new("register");
-    let tor = TorService::start(&dir.0)
+    let tor = TorService::start(&dir.0, None)
         .await
         .expect("Tor would not start");
     let took = bootstrap(&tor).await;

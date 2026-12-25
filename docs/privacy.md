@@ -110,7 +110,9 @@ The built-in Tor is the most private default the app has, and it was the one
 default still pointing the other way: everything else — logs, history,
 notification previews — already starts off. So on first launch the welcome
 screen says "Connecting to Tor…", and the first network added never sees your
-address. Many networks refuse Tor unless you sign in with SASL; the network
+address. Where Tor itself is blocked or watched, **App settings → Connection → Use
+bridges** enters it through relays that are not on the public list; see
+[`SECURITY.md`](../SECURITY.md) for what that does and does not hide. Many networks refuse Tor unless you sign in with SASL; the network
 browser says so for each one. Switch it off under App settings → Connection →
 Tor.
 

@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../rust/api/tor.dart' as core;
+import 'secrets.dart';
 
 /// How far along the bundled Tor is, as the app says it.
 ///
@@ -57,10 +58,16 @@ class TorSettings extends ChangeNotifier {
   TorSettings._(this._prefs);
 
   static const _kEnabled = 'tor.enabled';
+  static const _kBridges = 'tor.bridges';
+
+  /// In the keychain and not beside the switch: a bridge is worth something only
+  /// while nobody else knows this person uses it.
+  static const _bridgesKey = 'tor-bridges';
 
   final SharedPreferences? _prefs;
 
   bool _enabled = false;
+  bool _usesBridges = false;
   core.TorEndpoint? _endpoint;
   bool _usable = false;
   TorProgress _progress = TorProgress.off;
@@ -153,6 +160,7 @@ class TorSettings extends ChangeNotifier {
     }
     final tor = TorSettings._(prefs);
     tor._enabled = prefs?.getBool(_kEnabled) ?? false;
+    tor._usesBridges = prefs?.getBool(_kBridges) ?? false;
     return tor;
   }
 
@@ -166,7 +174,77 @@ class TorSettings extends ChangeNotifier {
   /// the one case that would look like "Tor is on" and travel direct.
   Future<void> startIfEnabled() async {
     if (!_enabled) return;
-    await _start();
+    await _inTurn(_start);
+  }
+
+  /// Starting and stopping, one after the other. The core answers a second start
+  /// with the Tor it already has, so a start that overtook a stop would leave the
+  /// old one running, with the old bridges or with none.
+  Future<void> _turn = Future.value();
+
+  Future<void> _inTurn(Future<void> Function() step) {
+    final mine = _turn.then((_) => step());
+    // One that failed must not take every later one with it.
+    _turn = mine.then((_) {}, onError: (_) {});
+    return mine;
+  }
+
+  /// Whether Tor is entered through bridges only. See `bridges.rs`.
+  bool get usesBridges => _usesBridges;
+
+  /// The bridges last saved, whether or not they are in use; empty if there are
+  /// none or they cannot be read.
+  Future<String> savedBridges() async {
+    try {
+      return await secrets.read(key: _bridgesKey) ?? '';
+    } catch (e) {
+      debugPrint('the saved bridges could not be read: ${e.runtimeType}');
+      return '';
+    }
+  }
+
+  /// Use the bridges in [text], one to a line, from now on. Restarts Tor if it
+  /// is on. Returns why not, having changed nothing.
+  Future<String?> useBridges(String text) async {
+    final List<String> lines;
+    try {
+      lines = core.torParseBridges(text: text);
+    } catch (e) {
+      return '$e';
+    }
+    try {
+      // The bridges first. The other way round, a failure between the two would
+      // leave Tor told to use bridges it does not have.
+      await secrets.write(key: _bridgesKey, value: lines.join('\n'));
+      // And it has to have been kept: forgotten, the next launch would go in by
+      // the public relays without a word.
+      if (!(await _prefs?.setBool(_kBridges, true) ?? false)) {
+        return 'That could not be saved, so the bridges are not in use.';
+      }
+    } catch (e) {
+      debugPrint('the bridges could not be stored: ${e.runtimeType}');
+      return 'The bridges could not be stored on this device, so they are not '
+          'in use.';
+    }
+    _usesBridges = true;
+    notifyListeners();
+    await _restart();
+    return null;
+  }
+
+  /// Go back to the public relays. The bridges stay saved for another time.
+  Future<void> stopUsingBridges() async {
+    if (!_usesBridges) return;
+    _usesBridges = false;
+    notifyListeners();
+    await _prefs?.setBool(_kBridges, false);
+    await _restart();
+  }
+
+  Future<void> _restart() async {
+    if (!_enabled) return;
+    await _inTurn(_stop);
+    await _inTurn(_start);
   }
 
   /// Turn it on or off. Writes through immediately.
@@ -175,14 +253,12 @@ class TorSettings extends ChangeNotifier {
     _enabled = value;
     await _prefs?.setBool(_kEnabled, value);
     notifyListeners();
-    if (value) {
-      await _start();
-    } else {
-      await _stop();
-    }
+    await _inTurn(value ? _start : _stop);
   }
 
   Future<void> _start() async {
+    // Switched off again while this waited its turn.
+    if (!_enabled) return;
     _failure = null;
     _progress = const TorProgress(
       ready: false,
@@ -191,13 +267,31 @@ class TorSettings extends ChangeNotifier {
     );
     notifyListeners();
 
+    List<String>? bridges;
+    if (_usesBridges) {
+      final saved = await savedBridges();
+      if (saved.isEmpty) {
+        // Not started without them. Whoever turned bridges on did it so that
+        // nobody sees this device talk to a public relay.
+        _endpoint = null;
+        _failure =
+            'Bridges are switched on, but the saved ones could not be read. Tor '
+            'was not started without them. Paste them again, or switch bridges '
+            'off.';
+        _progress = TorProgress.off;
+        notifyListeners();
+        return;
+      }
+      bridges = saved.split('\n');
+    }
+
     try {
       // Tor's own directory, inside the app's private storage. The consensus
       // it caches is public, but the guard list is not: it is a record of the
       // handful of relays this machine enters the network through, which is
       // exactly the thing worth keeping to itself.
       final base = await getApplicationSupportDirectory();
-      _endpoint = await core.torStart(dataDir: base.path);
+      _endpoint = await core.torStart(dataDir: base.path, bridges: bridges);
     } catch (e) {
       _endpoint = null;
       _failure = '$e';
