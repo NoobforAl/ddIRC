@@ -244,13 +244,29 @@ void main() {
       '/join #team letmein',
       '/msg NickServ IDENTIFY hunter2',
       '/msg Q AUTH me hunter2',
+      '/msg X@channels.undernet.org login me hunter2',
+      '/msg bob identify hunter2',
+      // In the wrong window.
+      'identify hunter2',
+      'NickServ IDENTIFY hunter2',
+      'SET PASSWORD hunter2',
     ]) {
       sent.add('x', '#c', line);
+    }
+    // In the service's own conversation, whatever it looks like.
+    for (final service in ['NickServ', 'authserv', 'Q', 'x', 'L']) {
+      sent
+        ..add('x', service, 'IDENTIFY hunter2')
+        ..add('x', service, 'hunter2');
+      expect(sent.of('x', service), isEmpty, reason: service);
     }
     sent
       ..add('x', '#c', '/join #open')
       ..add('x', '#c', '/msg bob hi');
     expect(sent.of('x', '#C'), ['/join #open', '/msg bob hi']);
+    // A channel about servers is not a service.
+    sent.add('x', '#serverhelp', 'hello');
+    expect(sent.of('x', '#serverhelp'), ['hello']);
   });
 
   testWidgets('Ctrl+Tab goes round the conversations', (tester) async {

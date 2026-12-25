@@ -25,19 +25,47 @@ class SentLines {
       List.unmodifiable(_lines[_key(profileId, conversation)] ?? const []);
 
   void add(String profileId, String conversation, String text) {
-    if (_holdsPassword(text)) return;
+    if (_mayHoldPassword(conversation, text)) return;
     final lines = _lines.putIfAbsent(_key(profileId, conversation), () => [])
       ..remove(text)
       ..add(text);
     if (lines.length > _most) lines.removeAt(0);
   }
 
-  /// `/join #team secret`, and whatever is said to the services that take
-  /// passwords. Not something for one press of a key to put on screen.
-  static bool _holdsPassword(String text) => RegExp(
-    r'^\s*/(join\s+\S+\s+\S|msg\s+\S*(serv|auth)\S*\s|msg\s+[ql]\s)',
+  /// Whether [text] may have a password in it, which is not something for one
+  /// press of a key to put on screen.
+  ///
+  /// Everything said to a service that takes them, in its own conversation or by
+  /// `/msg`; a channel joined with one; and what reads like logging in wherever
+  /// it was said, since the wrong window is where that goes wrong. Too much is
+  /// left out rather than too little: the cost is typing a line again.
+  static bool _mayHoldPassword(String conversation, String text) {
+    final words = text.trim().split(RegExp(r'\s+'));
+    var to = conversation;
+    var said = words;
+    switch (words.first.toLowerCase()) {
+      case '/join':
+        return words.length > 2;
+      case '/msg' when words.length > 1:
+        to = words[1];
+        said = words.sublist(2);
+    }
+    if (_service.hasMatch(to)) return true;
+    final start = said.take(3).join(' ').toLowerCase();
+    return _loggingIn.hasMatch(start);
+  }
+
+  /// NickServ and its relatives, AuthServ, and the one-letter ones of QuakeNet
+  /// and Undernet, also written `Q@CServe.quakenet.org`.
+  static final _service = RegExp(
+    r'^([^#&+!@]*(serv|auth)[^@]*|[qlxw])(@.*)?$',
     caseSensitive: false,
-  ).hasMatch(text);
+  );
+
+  static final _loggingIn = RegExp(
+    r'^(\S*serv )?(identify|id|register|login|auth|ghost|recover|regain'
+    r'|release|setpass|set password|set pass|newpass|pass)\b',
+  );
 }
 
 /// The people in [conversation] whose nick starts with [prefix]: whoever spoke
