@@ -26,7 +26,7 @@ use irc::client::Client;
 use irc::proto::{Command as Irc, Response};
 
 use crate::api::types::{AuthOutcome, ServerConfig};
-use crate::conn::actor::{irc_config, is_error_numeric};
+use crate::conn::actor::{alternative_nick, irc_config, is_error_numeric, refused_nick};
 use crate::conn::diagnose;
 use crate::conn::sasl::{Credentials, NotAttempted, SaslNegotiator, SaslOutcome};
 use crate::text::format;
@@ -118,6 +118,7 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
     // registration never completes, which is the case where the server's own
     // words are the most useful thing anyone could be told.
     let mut complaint: Option<String> = None;
+    let mut nicks_tried = 0;
 
     while let Some(message) = stream.next().await {
         let message = message.map_err(|e| {
@@ -134,6 +135,17 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
             if let Some(outcome) = step.outcome {
                 auth = describe_auth(outcome, config);
             }
+        }
+
+        // As the actor does before it is registered; see `refused_nick`.
+        if let Some(refused) = refused_nick(&message.command) {
+            let Some(nick) = alternative_nick(config, nicks_tried) else {
+                return Err(refused);
+            };
+            nicks_tried += 1;
+            complaint = Some(refused);
+            send(Irc::NICK(nick))?;
+            continue;
         }
 
         match &message.command {

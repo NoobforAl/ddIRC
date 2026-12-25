@@ -59,7 +59,7 @@ Future<SessionModel> _session({
   SharedPreferences.setMockInitialValues({});
   final settings = await AppSettings.load();
   settings.markdown = markdown;
-  return SessionModel(
+  final session = SessionModel(
     connectionId: BigInt.zero,
     profileId: 'p1',
     config: rust.ServerConfig(
@@ -72,6 +72,10 @@ Future<SessionModel> _session({
     settings: settings,
     isXmpp: xmpp,
   );
+  session.receiveForTesting(
+    const rust.IrcEvent.status(status: rust.ConnectionStatus.connected()),
+  );
+  return session;
 }
 
 rust.IrcEvent _joined(String channel) =>

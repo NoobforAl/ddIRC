@@ -46,9 +46,10 @@
 //! there is none on the IRC path: a proxy that cannot be reached is a transfer
 //! that fails.
 
+use std::future::Future;
 use std::io;
 use std::io::SeekFrom;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -158,6 +159,9 @@ pub enum TransferError {
 
     #[error("a file called '{0}' is already there")]
     AlreadyExists(String),
+
+    #[error("a file called '{0}' is already being downloaded")]
+    AlreadyDownloading(String),
 
     #[error("the file is larger than the {0} GB limit")]
     TooLarge(u64),
@@ -391,7 +395,20 @@ pub async fn accept(
         _ => 0,
     };
 
-    let stream = dial(SocketAddr::new(addr, port), proxy).await?;
+    let dialling = dial(SocketAddr::new(addr, port), proxy);
+    let stream = match unless_cancelled(cancel, dialling).await {
+        Ok(dialled) => dialled?,
+        Err(e) => {
+            // Stopped before a byte of this attempt, so what is there is from an
+            // earlier one, and it goes as it would have a moment later. Only if
+            // it is this file's: `on_disk` is zero for anybody else's.
+            if on_disk > 0 {
+                let _ = tokio::fs::remove_file(&partial).await;
+                remove_origin(destination, &offer.filename).await;
+            }
+            return Err(e);
+        }
+    };
     progress.send(TransferEvent::Started { total: offer.size });
 
     // From here the partial file is this attempt's, so the record says so.
@@ -477,11 +494,20 @@ pub fn is_this_machine(host: &str) -> bool {
 /// paired with the future that actually serves the file. The two are separate
 /// because the offer cannot be sent until the port is known, and the file
 /// cannot be served until the offer has been sent.
-pub async fn listen() -> Result<(TcpListener, Listening), TransferError> {
-    // Port 0 asks the operating system for a free one. Binding to all
-    // interfaces rather than loopback, because the point is to be reachable;
-    // what is *advertised* is a separate decision, made by the caller.
-    let listener = TcpListener::bind((IpAddr::from([0, 0, 0, 0]), 0)).await?;
+///
+/// Listens where it can be reached at the `advertised` address, and nowhere
+/// else that can be helped. An offer over a server on this machine names
+/// loopback, so nobody further away was offered anything, and answering them
+/// would hand them the file and our address, past any proxy.
+pub async fn listen(advertised: u32) -> Result<(TcpListener, Listening), TransferError> {
+    let advertised = Ipv4Addr::from(advertised);
+    let on = if advertised.is_loopback() {
+        advertised
+    } else {
+        Ipv4Addr::UNSPECIFIED
+    };
+    // Port 0 asks the operating system for a free one.
+    let listener = TcpListener::bind((on, 0)).await?;
     let port = listener.local_addr()?.port();
     Ok((listener, Listening { port }))
 }
@@ -499,7 +525,8 @@ pub async fn serve(
     progress: Progress,
     cancel: &mut mpsc::Receiver<()>,
 ) -> Result<u64, TransferError> {
-    let accepted = tokio::time::timeout(RENDEZVOUS_TIMEOUT, listener.accept()).await;
+    let waiting = tokio::time::timeout(RENDEZVOUS_TIMEOUT, listener.accept());
+    let accepted = unless_cancelled(cancel, waiting).await?;
     let stream = match accepted {
         Ok(Ok((stream, _peer))) => stream,
         Ok(Err(e)) => return Err(e.into()),
@@ -527,10 +554,28 @@ pub async fn serve_by_dialling(
     progress: Progress,
     cancel: &mut mpsc::Receiver<()>,
 ) -> Result<u64, TransferError> {
-    let stream = dial(addr, proxy).await?;
+    let stream = unless_cancelled(cancel, dial(addr, proxy)).await??;
     // From the start: resuming a reverse transfer is not supported, so there is
     // nobody who could have asked to begin anywhere else.
     send_from(stream, path, 0, &progress, cancel).await
+}
+
+/// Do something that may take a while, unless told to stop first.
+///
+/// Around every wait in a transfer and not only the reads: the ones left bare
+/// are the long ones - nobody connecting, an address that does not answer, a
+/// peer that has stopped reading - and pressing Cancel during one did nothing
+/// for minutes.
+async fn unless_cancelled<T>(
+    cancel: &mut mpsc::Receiver<()>,
+    work: impl Future<Output = T>,
+) -> Result<T, TransferError> {
+    tokio::select! {
+        biased;
+        // `Some(())` and never `_`; see the note in `receive_into`.
+        Some(()) = cancel.recv() => Err(TransferError::Cancelled),
+        done = work => Ok(done),
+    }
 }
 
 /// Open a TCP connection, through the proxy when there is one.
@@ -657,7 +702,10 @@ async fn receive_into(
         // it and would stall without it. Sending it costs four bytes and is
         // the difference between working with old clients and not.
         let ack = (received as u32).to_be_bytes();
-        if stream.write_all(&ack).await.is_err() {
+        if unless_cancelled(cancel, stream.write_all(&ack))
+            .await?
+            .is_err()
+        {
             // A sender that has closed its read half is not an error — plenty
             // do, having sent everything they intended to.
         }
@@ -736,7 +784,7 @@ async fn send_from(
             if read == 0 {
                 break;
             }
-            writer.write_all(&buffer[..read]).await?;
+            unless_cancelled(cancel, writer.write_all(&buffer[..read])).await??;
             sent = sent.saturating_add(read as u64);
             progress.send(TransferEvent::Progress { transferred: sent });
         }
@@ -823,11 +871,24 @@ pub fn quote_filename(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn progress() -> (Progress, mpsc::Receiver<TransferEvent>) {
         let (tx, rx) = mpsc::channel(64);
         (Progress::new(tx), rx)
+    }
+
+    /// This machine, as an offer writes it.
+    const HERE: u32 = u32::from_be_bytes([127, 0, 0, 1]);
+
+    #[tokio::test]
+    async fn a_file_offered_on_this_machine_is_served_to_this_machine_only() {
+        let (listener, _) = listen(HERE).await.unwrap();
+        assert!(listener.local_addr().unwrap().ip().is_loopback());
+        let (listener, _) = listen(u32::from_be_bytes([192, 168, 1, 5])).await.unwrap();
+        assert!(listener.local_addr().unwrap().ip().is_unspecified());
     }
 
     fn never_cancelled() -> mpsc::Receiver<()> {
@@ -1003,7 +1064,7 @@ mod tests {
         let contents: Vec<u8> = (0..(CHUNK * 2 + 17)).map(|i| (i % 251) as u8).collect();
         tokio::fs::write(&source, &contents).await.unwrap();
 
-        let (listener, listening) = listen().await.unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
         let (send_progress, _sp) = progress();
         let serving = tokio::spawn(async move {
             serve(
@@ -1109,7 +1170,7 @@ mod tests {
     #[tokio::test]
     async fn a_truncated_transfer_is_reported_and_keeps_its_partial_file() {
         let dir = tempdir();
-        let (listener, listening) = listen().await.unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
 
         // Serves four bytes and hangs up, having promised a hundred.
         tokio::spawn(async move {
@@ -1211,7 +1272,7 @@ mod tests {
     ) -> (u16, tokio::task::JoinHandle<Result<u64, TransferError>>) {
         let source = dir.join("source.bin");
         tokio::fs::write(&source, contents).await.unwrap();
-        let (listener, listening) = listen().await.unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
         let handle = tokio::spawn(async move {
             let (sp, _rx) = progress();
             serve(
@@ -1575,7 +1636,7 @@ size=5000
         let cut_after = CHUNK * 2 + 11;
 
         // First attempt: a sender that hangs up part-way through.
-        let (listener, listening) = listen().await.unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
         let first = contents.clone();
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
@@ -1637,7 +1698,7 @@ size=5000
         tokio::fs::create_dir_all(&inbox).await.unwrap();
 
         // A sender that sends some, then stalls.
-        let (listener, listening) = listen().await.unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
         tokio::spawn(async move {
             if let Ok((mut stream, _)) = listener.accept().await {
                 let _ = stream.write_all(&[7u8; 20_000]).await;
@@ -1740,6 +1801,89 @@ size=5000
 
     /// A directory of our own, removed when the test process ends. Avoids a
     /// dev-dependency for something this small.
+    /// Stop something shortly after it starts, and say how it ended.
+    async fn cancelled_soon<T>(
+        work: impl AsyncFnOnce(&mut mpsc::Receiver<()>) -> Result<T, TransferError>,
+    ) -> Result<T, TransferError> {
+        let (stop, mut stopped) = mpsc::channel(1);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let _ = stop.send(()).await;
+            // Held: dropping it is not what cancels.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        tokio::time::timeout(Duration::from_secs(5), work(&mut stopped))
+            .await
+            .expect("cancelling did not end it")
+    }
+
+    #[tokio::test]
+    async fn an_offer_nobody_has_taken_up_can_be_cancelled() {
+        let (listener, _) = listen(HERE).await.unwrap();
+        let (progress, _rx) = progress();
+        let result = cancelled_soon(async |cancel| {
+            serve(
+                listener,
+                Path::new("unused"),
+                Arc::default(),
+                progress,
+                cancel,
+            )
+            .await
+        })
+        .await;
+        assert!(
+            matches!(result, Err(TransferError::Cancelled)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_can_be_cancelled_while_still_connecting() {
+        let dir = tempdir();
+        // A proxy that accepts and never answers, so the dial stays open.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = ProxyConfig {
+            host: "127.0.0.1".to_owned(),
+            port: silent.local_addr().unwrap().port(),
+            ..Default::default()
+        };
+        let (progress, _rx) = progress();
+        let offer = offering("slow.bin", 4000, 100);
+        let result = cancelled_soon(async |cancel| {
+            accept(&offer, &dir, "alice", Some(&proxy), 0, progress, cancel).await
+        })
+        .await;
+        assert!(
+            matches!(result, Err(TransferError::Cancelled)),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_can_be_cancelled_when_the_other_side_stops_reading() {
+        let dir = tempdir();
+        let path = dir.join("big.bin");
+        // More than the socket buffers hold, so the write has to wait.
+        tokio::fs::write(&path, vec![7u8; 32 * 1024 * 1024])
+            .await
+            .unwrap();
+        let (listener, listening) = listen(HERE).await.unwrap();
+        let _idle = TcpStream::connect(("127.0.0.1", listening.port))
+            .await
+            .unwrap();
+        let (progress, mut rx) = progress();
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let result = cancelled_soon(async |cancel| {
+            serve(listener, &path, Arc::default(), progress, cancel).await
+        })
+        .await;
+        assert!(
+            matches!(result, Err(TransferError::Cancelled)),
+            "{result:?}"
+        );
+    }
+
     fn tempdir() -> PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);

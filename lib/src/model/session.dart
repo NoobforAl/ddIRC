@@ -727,6 +727,9 @@ class SessionModel extends ChangeNotifier {
   bool _notifyQueued = false;
   bool _disposed = false;
 
+  /// The channels the server has us in, by key, since it last welcomed us.
+  final Set<String> _joined = {};
+
   /// Stop waiting out the reconnect backoff and try again now.
   ///
   /// The connection, and with it the scrollback, survives — this wakes the
@@ -932,6 +935,8 @@ class SessionModel extends ChangeNotifier {
   /// come through here. Recording the intention before the request goes out is
   /// what lets the answer open a tab; a join that skipped this would land in
   /// the list on the left and nowhere else.
+  ///
+  /// [key] is for a channel that asks for one.
   Future<void> joinChannel(String channel, {String? key}) async {
     final name = channel.trim();
     if (name.isEmpty) return;
@@ -939,7 +944,11 @@ class SessionModel extends ChangeNotifier {
     // Already in it — the browser will happily offer a channel you are in, and
     // the server will not send a second JOIN to answer with. Open it here
     // instead, so pressing Join is never a press that does nothing.
-    if (_conversations.containsKey(_key(name))) {
+    //
+    // Really in it, and not merely on screen: a channel that would not have us
+    // back after a reconnect is still in the list, and asking to join it was
+    // answered by showing it.
+    if (_joined.contains(_key(name))) {
       _requested.remove(_key(name));
       select(name);
       return;
@@ -1231,6 +1240,7 @@ class SessionModel extends ChangeNotifier {
         _nick = nick;
         _network = network;
         _auth = auth;
+        _joined.clear();
         _logConnection('registered on ${network ?? 'server'} as $nick');
         if (auth is AuthOutcome_NickServFallback) {
           _logConnection('SASL unavailable (${auth.reason}) — used NickServ');
@@ -1386,6 +1396,7 @@ class SessionModel extends ChangeNotifier {
         // Consumed rather than read, so joining `#x`, parting, and being put
         // back in it by the server does not reopen a tab the user closed.
         final asked = isSelf && _requested.remove(_key(channel));
+        if (isSelf) _joined.add(_key(channel));
         _addLine(
           channel,
           ChatLine.system(
@@ -1422,6 +1433,7 @@ class SessionModel extends ChangeNotifier {
         :final reason,
       ):
         if (isSelf) {
+          _joined.remove(_key(channel));
           _close(channel);
         } else {
           _addLine(
@@ -1453,6 +1465,11 @@ class SessionModel extends ChangeNotifier {
         :final isSelf,
       ):
         if (isSelf) _nick = new_;
+        if (channel.isEmpty) {
+          // Ours, while in no channel it could be shown in.
+          _logConnection('you are now $new_');
+          break;
+        }
         _addLine(
           channel,
           ChatLine.system('$old is now $new_', now, SystemKind.presence),
@@ -1994,6 +2011,27 @@ class SessionModel extends ChangeNotifier {
   /// With [replyTo], plain text is sent as a reply to that message. A slash
   /// command ignores it: `/me` and the rest have no room for a quote.
   Future<String?> submit(String input, {ReplyRef? replyTo}) async {
+    try {
+      return await _submit(input, replyTo: replyTo);
+    } catch (e) {
+      // A core that is too busy to take it, or no longer there.
+      return describeError(e);
+    }
+  }
+
+  /// Whether something said now has anywhere to go.
+  ///
+  /// An XMPP account that is reconnecting does: its stream holds what is said
+  /// until it is resumed. IRC has nothing of the kind.
+  bool get _canSend => switch (_status) {
+    ConnectionStatus_Connected() => true,
+    ConnectionStatus_Disconnected() => false,
+    _ => isXmpp,
+  };
+
+  static const _notConnected = 'Not connected, so that was not sent.';
+
+  Future<String?> _submit(String input, {ReplyRef? replyTo}) async {
     final trimmed = input.trim();
     if (trimmed.isEmpty) return null;
     // Markdown becomes IRC formatting before anything else looks at the line,
@@ -2009,6 +2047,8 @@ class SessionModel extends ChangeNotifier {
     final text = settings.markdown && !isXmpp && !trimmed.startsWith('/')
         ? markdownToMirc(trimmed)
         : trimmed;
+
+    if (!text.startsWith('/') && !_canSend) return _notConnected;
 
     if (!text.startsWith('/') && replyTo != null) {
       final target = active;
@@ -2047,6 +2087,9 @@ class SessionModel extends ChangeNotifier {
     // rather than pretending not to recognise it, which is what the old
     // fall-through to "unknown command" did.
     String? usage() => 'usage: ${command.usageLine}';
+
+    // Everything but opening a conversation is a request to the server.
+    if (command != SlashCommand.query && !_canSend) return _notConnected;
 
     try {
       switch (command) {

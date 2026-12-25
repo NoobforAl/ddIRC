@@ -158,7 +158,8 @@ send one.
   fallback anywhere on this path, for the same reason there is none on the IRC
   path: a fallback is what would defeat the proxy at the moment it mattered.
   A reverse offer is refused with no proxy too, because listening for one is not
-  built.
+  built. A server on this machine is dialled without the proxy, and there a file
+  can be sent: it is served on loopback only, to a receiver on this machine.
 - **An offer cannot aim the client just anywhere.** The address is the sender's
   choice, so it is checked before anything is dialled or said to them. Loopback
   is refused unless the IRC server is on this machine as well, and unspecified,
@@ -226,9 +227,13 @@ send one.
   without passing through the text above.
 - **A line from an IRC server is limited to 16 KiB.** A longer one ends the
   connection. Without this, a server could exhaust the app's memory by never
-  sending a newline, ahead of every other bound here. The limit is the one change
-  in `core/vendor/irc-proto`, because the `irc` crate builds its line decoder
+  sending a newline, ahead of every other bound here. The limit is in
+  `core/vendor/irc-proto`, because the `irc` crate builds its line decoder
   internally.
+- **One bad line does not end the connection.** Bytes that are not UTF-8 are
+  replaced, and a line that is not a message is skipped. Either used to
+  disconnect the app, so anybody in a shared channel could do it with one
+  message.
 - **Every collection is bounded.** Channels (512), members per channel (20 000),
   topic (1 000 chars), nick (64), channel name (200), people in an XMPP room
   (20 000 besides us), unanswered DCC offers (256). Exceeding a bound stops growth
@@ -339,8 +344,8 @@ against a server actively refusing us (a K-line, a DNSBL listing) that produces 
 burst of immediate retries that looks like an attack. This was caught in live
 testing, where a rejected connection retried in under a second.
 
-Backoff resets only on **successful registration**, not when the socket opens. A
-server that accepts and immediately drops us would otherwise reset the backoff
+Backoff resets only after a connection has been registered for **30 seconds**. A
+server that welcomes us and drops us at once would otherwise reset the backoff
 every cycle and produce a hot loop.
 
 ### XMPP

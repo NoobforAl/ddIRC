@@ -34,6 +34,13 @@ says why, and waits to be asked. A wrong address or a blocked port is not
 something persistence fixes, and retrying it every five minutes produces a
 countdown that never ends while the actual reason sits unread.
 
+**A reconnect goes back to where you were**: to the channels you had joined, with
+their keys, and not to the ones you had left or been kicked from.
+
+**Nothing you type is lost to a dropped connection.** A message written while an
+IRC network is offline is refused with a reason and put back in the box. Lines
+still waiting to go out when a connection drops are counted and reported.
+
 **The account of the connection is not in the conversation.** Attempts, TLS,
 registration and whatever the server objected to go to a per-connection log,
 reached from **View log** on the status bar under the header, or from

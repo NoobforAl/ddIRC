@@ -94,14 +94,11 @@ impl Decoder for LineCodec {
 
             #[cfg(not(feature = "encoding"))]
             {
-                match String::from_utf8(line.to_vec()) {
-                    Ok(data) => Ok(Some(data)),
-                    Err(data) => Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        &format!("Failed to decode {} as UTF-8.", data)[..],
-                    )
-                    .into()),
-                }
+                // Replaced, not refused, as the `encoding` branch above does.
+                // Bytes in another encoding are ordinary on IRC, and an error
+                // here ends the connection: one message in Latin-1 from anybody
+                // in any channel disconnected everyone using this client.
+                Ok(Some(String::from_utf8_lossy(&line).into_owned()))
             }
         } else {
             // Everything buffered is one unfinished line, since none of it has a

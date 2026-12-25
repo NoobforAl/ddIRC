@@ -446,7 +446,14 @@ impl Command {
             if args.is_empty() {
                 raw(cmd, args)
             } else if args[0].is_channel_name() {
-                Command::ChannelMODE(args[0].to_owned(), Mode::as_channel_modes(&args[1..])?)
+                // Unread when there is anything to read. Which letters take an
+                // argument is the server's to say, and the table here is wrong
+                // for enough of them that arguments were lost.
+                if args.len() > 1 {
+                    raw(cmd, args)
+                } else {
+                    Command::ChannelMODE(args[0].to_owned(), Vec::new())
+                }
             } else {
                 Command::UserMODE(args[0].to_owned(), Mode::as_user_modes(&args[1..])?)
             }

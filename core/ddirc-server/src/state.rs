@@ -420,6 +420,8 @@ impl Network {
                 self.raw(id, "324", &[&nick, &channel, "+"]);
             }
             Command::UserMODE(..) | Command::ChannelMODE(..) => {}
+            // A request to set modes, which arrives unread.
+            Command::Raw(ref command, _) if command.eq_ignore_ascii_case("MODE") => {}
             other => {
                 let name = String::from(&other);
                 let verb = name.split(' ').next().unwrap_or("").to_owned();

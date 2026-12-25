@@ -556,6 +556,7 @@ class _SessionScreenState extends State<SessionScreen> {
     _composer.clear();
     final message = _replyLine?.message;
     final excerpt = _replying?.excerpt;
+    final replying = _replying;
     if (_replying != null) setState(() => _replying = null);
     // Sent is no longer a draft, here or on disk.
     final active = session.active;
@@ -574,6 +575,7 @@ class _SessionScreenState extends State<SessionScreen> {
             ),
     );
     if (!mounted) return;
+    if (error != null) _giveBack(text, active?.name, replying);
     // A rejected command is the user's own typing coming back at them, so it
     // is an error rather than a warning — but it still goes through the
     // classifier, because `submit` also relays failures from the core.
@@ -581,6 +583,32 @@ class _SessionScreenState extends State<SessionScreen> {
     // Keep the caret where the user is typing — losing focus after a command
     // means reaching for the mouse to say the next thing.
     _composerFocus.requestFocus();
+  }
+
+  /// Put back what was typed when it could not be sent.
+  ///
+  /// The box is emptied the moment Enter is pressed, so without this a message
+  /// written while the connection was down was gone, along with the reply it was.
+  /// If they have moved to another conversation it is left as that one's draft.
+  /// Never over something typed since.
+  void _giveBack(
+    String text,
+    String? name,
+    ({String conversation, ChatLine line, String? excerpt})? replying,
+  ) {
+    if (session.active?.name == name) {
+      if (_composer.text.isNotEmpty) return;
+      _composer.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      if (replying != null) setState(() => _replying = replying);
+    } else if (name != null) {
+      final states = ConversationStates.instance;
+      if ((states.draftOf(session.profileId, name) ?? '').isEmpty) {
+        states.setDraft(session.profileId, name, text);
+      }
+    }
   }
 
   void _select(String name) {
