@@ -329,7 +329,7 @@ enum SlashCommand {
   nick('nick', '<nickname>', 'Change your nickname'),
   topic('topic', '<text>', 'Set the topic of this channel'),
   kick('kick', '<nick> [reason]', 'Remove someone from this channel'),
-  part('part', '[reason]', 'Leave this channel');
+  part('part', '[reason]', 'Leave this channel, or close this chat');
 
   const SlashCommand(this.name, this.usage, this.description);
 
@@ -1045,6 +1045,32 @@ class SessionModel extends ChangeNotifier {
     onRead?.call(conversation);
     _close(conversation.name);
     notifyListeners();
+  }
+
+  /// Take a direct conversation out of the list. Nothing is sent: the other
+  /// person is not told, and is not blocked. It is back when either of you says
+  /// something.
+  ///
+  /// Returns why not, when a file is still moving in it: the card is the only
+  /// place that can be stopped from. An offer nobody answered is turned down.
+  Future<String?> closeDirect(String nick) async {
+    final conversation = _conversations[_key(nick)];
+    if (conversation == null || conversation.isChannel) return null;
+    if (conversation.pending) return 'answer the request first';
+    final files = [for (final line in conversation.lines) ?line.transfer];
+    if (files.any((f) => f.stage == TransferStage.running)) {
+      return 'a file is still being transferred here; cancel it first';
+    }
+    for (final file in files) {
+      if (file.stage == TransferStage.offered) await cancelTransfer(file.id);
+    }
+    // Read by whoever closes it, so no notification is left asking about it.
+    conversation.markRead();
+    _rememberRead(conversation);
+    onRead?.call(conversation);
+    _close(conversation.name);
+    notifyListeners();
+    return null;
   }
 
   /// Say something to the user. Replaces whatever was there.
@@ -2172,6 +2198,8 @@ class SessionModel extends ChangeNotifier {
         case SlashCommand.part:
           final target = active;
           if (target == null) return 'not in a channel';
+          // A person is not a channel, and a server refuses to part from one.
+          if (!target.isChannel) return await closeDirect(target.name);
           return await leave(target.name, reason: argument);
         case SlashCommand.nick:
           if (argument.isEmpty) return usage();

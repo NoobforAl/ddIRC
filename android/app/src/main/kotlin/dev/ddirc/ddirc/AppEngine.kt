@@ -254,6 +254,15 @@ object AppEngine {
                 result.success(null)
             }
 
+            "handOverFile" ->
+                result.success(
+                    ReceivedFiles.handOver(
+                        context = activity ?: context,
+                        path = call.argument("path") ?: "",
+                        open = call.argument("open") ?: false,
+                    ),
+                )
+
             else -> result.notImplemented()
         }
     }

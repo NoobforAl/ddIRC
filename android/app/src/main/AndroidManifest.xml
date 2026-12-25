@@ -86,6 +86,19 @@
                 android:value="Holds an open IRC connection so messages arrive while the app is in the background. IRC has no push service to delegate this to: the protocol delivers over the same socket the client opened, so the socket has to stay open or the messages are simply not received."/>
         </service>
 
+        <!-- Lets one received file be opened or shared when the user asks. Not
+             exported: another app reads a file only with a permission given to it
+             for that file. See ReceivedFiles.kt. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.received"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/received_files"/>
+        </provider>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -92,7 +92,9 @@ class _ChannelSettingsDialogState extends State<ChannelSettingsDialog> {
   }
 
   Future<void> _leave() async {
-    final error = await widget.session.leave(conversation.name);
+    final error = conversation.isChannel
+        ? await widget.session.leave(conversation.name)
+        : await widget.session.closeDirect(conversation.name);
     if (!mounted) return;
     if (error != null) {
       setState(() {
@@ -112,7 +114,7 @@ class _ChannelSettingsDialogState extends State<ChannelSettingsDialog> {
     final away = members.where((m) => m.away).length;
 
     return SettingsDialog(
-      title: 'Channel settings',
+      title: conversation.isChannel ? 'Channel settings' : 'Chat settings',
       subtitle: conversation.name,
       children: [
         if (conversation.isChannel) ...[
@@ -223,17 +225,20 @@ class _ChannelSettingsDialogState extends State<ChannelSettingsDialog> {
               conversation.isChannel
                   ? 'Leaving removes the channel and its scrollback from this '
                         'session. Rejoin any time with /join ${conversation.name}.'
-                  : 'This conversation closes when you leave it.',
+                  : 'Closing takes the conversation out of your list. '
+                        '${conversation.name} is not told and not blocked, and '
+                        'it comes back when either of you writes again.',
             ),
-            if (conversation.isChannel)
-              SettingsActions(
-                children: [
-                  SettingsDangerButton(
-                    label: 'Leave channel',
-                    onPressed: _leave,
-                  ),
-                ],
-              ),
+            SettingsActions(
+              children: [
+                SettingsDangerButton(
+                  label: conversation.isChannel
+                      ? 'Leave channel'
+                      : 'Close conversation',
+                  onPressed: _leave,
+                ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: 6),

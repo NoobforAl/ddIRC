@@ -74,7 +74,7 @@ class MessageView extends StatefulWidget {
 
   /// Show a received file in the system's file manager. Null where there is
   /// none, which leaves the finished card without a tap.
-  final ValueChanged<FileTransfer>? onRevealFile;
+  final void Function(FileTransfer, Offset at)? onRevealFile;
 
   /// Whether this connection is proxied. A reverse offer — one that asks us to
   /// listen — is refused either way, but behind a proxy the reason is that it
@@ -740,7 +740,7 @@ class _MessageViewState extends State<MessageView> {
         onCancel: () => widget.onCancelFile?.call(transfer),
         onReveal: widget.onRevealFile == null || transfer.path == null
             ? null
-            : () => widget.onRevealFile!.call(transfer),
+            : (at) => widget.onRevealFile!(transfer, at),
       );
     } else if (first.isSystem) {
       body = _SelectableLine(

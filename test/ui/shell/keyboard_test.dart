@@ -296,6 +296,21 @@ void main() {
     expect(sent.of('x', '#serverhelp'), ['hello']);
   });
 
+  testWidgets('on a phone the button for the list shows unread elsewhere', (
+    tester,
+  ) async {
+    final workspace = await open(tester, networks: 2);
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Channels'), findsOneWidget);
+
+    workspace
+        .sessionFor('p2')!
+        .receiveForTesting(IrcEvent.message(message: _said('ada')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Channels, unread messages'), findsOneWidget);
+  });
+
   testWidgets('Ctrl+Tab goes round the conversations', (tester) async {
     final session = (await open(tester)).active!;
     final seen = <String>[];

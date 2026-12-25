@@ -153,6 +153,10 @@ class Workspace extends ChangeNotifier {
 
   int unreadFor(String profileId) => _sessions[profileId]?.totalUnread ?? 0;
 
+  /// Unread on every network together, for the one mark a phone has room for.
+  int get unreadAnywhere =>
+      _sessions.values.fold(0, (sum, session) => sum + session.totalUnread);
+
   int mentionsFor(String profileId) => _sessions[profileId]?.totalMentions ?? 0;
 
   void select(String profileId) {
@@ -560,6 +564,10 @@ class WorkspaceScope extends InheritedNotifier<Workspace> {
     required Workspace workspace,
     required super.child,
   }) : super(notifier: workspace);
+
+  /// For a widget that can do without: a conversation shown on its own.
+  static Workspace? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<WorkspaceScope>()?.notifier;
 
   static Workspace of(BuildContext context) {
     final scope = context.dependOnInheritedWidgetOfExactType<WorkspaceScope>();

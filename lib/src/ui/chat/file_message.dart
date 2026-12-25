@@ -49,9 +49,9 @@ class FileMessage extends StatelessWidget {
   /// instead of offering a button whose only outcome is a refusal.
   final String? blockedReason;
 
-  /// Show the received file to the person, where there is a file manager to
-  /// show it in. Null where there is not.
-  final VoidCallback? onReveal;
+  /// Show the received file to the person, or ask what to do with it, from the
+  /// point on the screen given. Null where the device can do neither.
+  final ValueChanged<Offset>? onReveal;
 
   static const _maxWidth = 340.0;
 
@@ -315,7 +315,7 @@ class _RoundButton extends StatelessWidget {
   final bool blocked;
   final VoidCallback onAccept;
   final VoidCallback onCancel;
-  final VoidCallback? onReveal;
+  final ValueChanged<Offset>? onReveal;
 
   static const _size = 48.0;
 
@@ -366,9 +366,17 @@ class _RoundButton extends StatelessWidget {
       case TransferStage.done:
         fill = t.accent.withValues(alpha: 0.16);
         glyph = Icon(_iconFor(transfer.filename), color: t.accent, size: 24);
-        onTap = transfer.incoming ? onReveal : null;
-        label = onTap == null
+        final reveal = transfer.incoming ? onReveal : null;
+        onTap = reveal == null
+            ? null
+            : () {
+                final box = context.findRenderObject()! as RenderBox;
+                reveal(box.localToGlobal(box.size.center(Offset.zero)));
+              };
+        label = reveal == null
             ? transfer.filename
+            : canHandOverFiles
+            ? 'Open or share ${transfer.filename}'
             : 'Show ${transfer.filename} in its folder';
       case TransferStage.failed:
         fill = t.bad.withValues(alpha: 0.14);

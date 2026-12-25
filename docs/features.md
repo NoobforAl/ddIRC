@@ -574,7 +574,9 @@ is not loose among the ones you fetched yourself. ddIRC never opens a received
 file; the card only *shows* it in the file manager, so a tap on a message is not
 how something runs. **On a phone** it is the app's private storage, which
 nothing else can read: Android's shared storage is open to anything holding the
-storage permission, and iOS has no shared Downloads to put a file in.
+storage permission, and iOS has no shared Downloads to put a file in. On Android,
+press the card to open that file with another app or to share it; Android asks
+which app every time, and only that app can read only that file.
 
 Nothing overwrites. A name already taken is an error, and the file is written
 under a `.part` name and renamed only once it is whole, so a transfer that dies

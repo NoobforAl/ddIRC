@@ -22,6 +22,7 @@ import '../../rust/api/types.dart' hide TextSpan;
 import '../../theme.dart';
 import '../chat/channel_list.dart';
 import '../network/connection_log_dialog.dart';
+import '../platform/background_android.dart';
 import '../chat/composer.dart';
 import '../people/contacts_dialog.dart';
 import '../chat/conversation_tabs.dart';
@@ -915,6 +916,40 @@ class _SessionScreenState extends State<SessionScreen> {
     }
   }
 
+  /// Ask what to do with a received file, on a phone.
+  ///
+  /// A question and then the system's own chooser, so that a tap on a message is
+  /// never what opens something a stranger sent.
+  Future<void> _handOverFile(FileTransfer transfer, Offset at) async {
+    final path = transfer.path;
+    if (path == null) return;
+    final open = await showPointerMenu<bool>(
+      context,
+      at: at,
+      items: [
+        if (mayOfferToOpen(transfer.filename))
+          const PopupMenuItem(
+            value: true,
+            child: MenuRow(icon: Icons.open_in_new, label: 'Open with…'),
+          ),
+        const PopupMenuItem(
+          value: false,
+          child: MenuRow(icon: Icons.share_outlined, label: 'Share or save…'),
+        ),
+      ],
+    );
+    if (open == null || !mounted) return;
+    final asked = await handOverFile(path, open: open);
+    if (!asked && mounted) {
+      session.raiseNotice(
+        const Notice.error(
+          'Could not hand the file over',
+          detail: 'It may have been deleted, or no app here takes such a file.',
+        ),
+      );
+    }
+  }
+
   /// Take up an offer, into the folder [receivedFilesDirectory] chooses: a
   /// `ddIRC` folder of its own inside Downloads on a computer, and the app's
   /// private storage on a phone.
@@ -1199,7 +1234,11 @@ class _SessionScreenState extends State<SessionScreen> {
                       onAcceptFile: _acceptTransfer,
                       onCancelFile: (transfer) =>
                           session.cancelTransfer(transfer.id),
-                      onRevealFile: canRevealFiles ? _revealFile : null,
+                      onRevealFile: canRevealFiles
+                          ? (transfer, _) => _revealFile(transfer)
+                          : canHandOverFiles
+                          ? _handOverFile
+                          : null,
                       proxyBlocksReverseOffers: session.usesProxy,
                     ),
             ),
@@ -1439,7 +1478,10 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    final unread = session.totalUnread;
+    // Every network's, not only this one's. With the list of networks behind
+    // the same button, this dot is all a phone shows of the others.
+    final unread =
+        WorkspaceScope.maybeOf(context)?.unreadAnywhere ?? session.totalUnread;
 
     return Container(
       // The gutter is the text's left edge everywhere in this column, so the
@@ -1466,7 +1508,9 @@ class _Header extends StatelessWidget {
                   onPressed: onOpenChannels,
                   icon: const Icon(Icons.menu, size: 20),
                   color: t.muted,
-                  tooltip: 'Channels',
+                  tooltip: unread > 0
+                      ? 'Channels, unread messages'
+                      : 'Channels',
                 ),
                 if (unread > 0)
                   Padding(
@@ -1516,6 +1560,7 @@ class _Header extends StatelessWidget {
           _SettingsMenu(
             hasChannel: conversation != null,
             channelName: conversation?.name,
+            withPerson: conversation != null && !conversation!.isChannel,
             onChannelSettings: onChannelSettings,
             onServerSettings: onServerSettings,
             onNetworkEditor: onNetworkEditor,
@@ -1545,6 +1590,7 @@ class _SettingsMenu extends StatelessWidget {
   const _SettingsMenu({
     required this.hasChannel,
     required this.channelName,
+    required this.withPerson,
     required this.onChannelSettings,
     required this.onServerSettings,
     required this.onNetworkEditor,
@@ -1558,6 +1604,9 @@ class _SettingsMenu extends StatelessWidget {
   final VoidCallback onSaved;
   final bool hasChannel;
   final String? channelName;
+
+  /// Whether [channelName] is somebody rather than a channel.
+  final bool withPerson;
   final VoidCallback onChannelSettings;
   final VoidCallback onServerSettings;
   final VoidCallback onNetworkEditor;
@@ -1618,9 +1667,11 @@ class _SettingsMenu extends StatelessWidget {
           // the reason is legible: there is no channel to configure.
           enabled: hasChannel,
           child: MenuRow(
-            icon: Icons.tag,
+            icon: withPerson ? Icons.person_outline : Icons.tag,
             label: channelName == null
                 ? 'Channel settings'
+                : withPerson
+                ? 'Chat settings — $channelName'
                 : 'Channel settings — $channelName',
             note: 'Open a channel first',
             enabled: hasChannel,

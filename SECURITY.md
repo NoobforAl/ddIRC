@@ -204,6 +204,13 @@ send one.
   ways: the app never opens a received file (the card only shows it in the file
   manager, selected), filenames cannot name a path, a stream or a device
   (`safe_filename`), and nothing is overwritten.
+- **On Android a received file leaves private storage only when you send it
+  out.** Pressing the card asks whether to open or share it, and then Android's
+  own chooser asks with which app; there is no default and nothing opens by
+  itself. The app you pick may read that one file and nothing else. The provider
+  behind it (`ReceivedFiles.kt`) knows only the folder of received files, so the
+  message history beside it cannot be handed out. An app to install (`.apk`) can
+  be shared but is never offered to be opened.
 - **An offer from a stranger cannot be accepted until the stranger has been.**
   A file offer in a message request that is still waiting shows no download
   button; the request is answered first.
