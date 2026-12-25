@@ -423,8 +423,12 @@ check-iscc:
 	fi
 
 # Needs `flutter` on PATH: the generator shells out to it by name.
+#
+# RUSTC_BOOTSTRAP because it reads the Rust API through `cargo expand`, which uses
+# a compiler flag that a stable toolchain refuses otherwise. For this command
+# only: nothing that ships is built with it.
 codegen:
-	PATH="$(dir $(FLUTTER)):$$PATH" flutter_rust_bridge_codegen generate
+	RUSTC_BOOTSTRAP=1 PATH="$(dir $(FLUTTER)):$$PATH" flutter_rust_bridge_codegen generate
 
 ## Redraw every launcher icon from the mark's spec.
 #
