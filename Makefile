@@ -561,7 +561,7 @@ dev-xmpp:
 	done
 	@sh dev/xmpp/wait-ready.sh
 	@echo ""
-	@echo "XMPP on 127.0.0.1:5223 (TLS from the first byte), domain: localhost"
+	@echo "XMPP on 127.0.0.1:$${XMPP_PORT:-5223} (TLS from the first byte), domain: localhost"
 	@echo "  alice@localhost / bob@localhost   password: hunter2"
 	@echo "  rooms: anything@conference.localhost"
 	@echo "  certificate to trust: dev/xmpp/certs/localhost.crt"

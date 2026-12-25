@@ -81,7 +81,10 @@ fn account(user: &str, password: &str, rooms: &[&str]) -> XmppConfig {
         jid: format!("{user}@localhost"),
         password: Zeroizing::new(password.to_owned()),
         host: Some("127.0.0.1".to_owned()),
-        port: None,
+        // `XMPP_PORT` moves the host side of the dev server; see dev/compose.yaml.
+        port: std::env::var("XMPP_PORT")
+            .ok()
+            .and_then(|port| port.parse().ok()),
         rooms: rooms.iter().map(|r| (*r).to_owned()).collect(),
         nickname: None,
         extra_root_cert: Some(dev_cert()),
