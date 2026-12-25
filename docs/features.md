@@ -50,6 +50,12 @@ An invitation appears above the message box with a **Join** button and is never
 followed by itself; people you have blocked cannot send one. `/kick nick reason`
 asks the server to remove somebody.
 
+**The keyboard is enough.** `Tab` completes a nickname, whoever spoke last first,
+and goes on to the next at each press. `Up` in an empty message box brings back
+what you sent in this conversation; it is kept in memory only, without lines that
+carry a password. `Ctrl+Tab` goes round the open conversations and `Ctrl+1` to
+`Ctrl+9` pick a connected network. The list is in the app settings on a computer.
+
 **Nothing you type is lost to a dropped connection.** A message written while an
 IRC network is offline is refused with a reason and put back in the box. Lines
 still waiting to go out when a connection drops are counted and reported.

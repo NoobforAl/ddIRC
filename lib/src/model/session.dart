@@ -1077,6 +1077,15 @@ class SessionModel extends ChangeNotifier {
 
   void dismissNotice() => raiseNotice(null);
 
+  /// Go to the next open conversation, or the one before, round and round.
+  void selectNext({bool backwards = false}) {
+    final among = tabs.length > 1 ? tabs : conversations;
+    if (among.isEmpty) return;
+    final at = among.indexWhere((c) => identical(c, active));
+    final next = at == -1 ? 0 : (at + (backwards ? -1 : 1)) % among.length;
+    select(among[next].name);
+  }
+
   void select(String name) {
     final key = _key(name);
     if (!_conversations.containsKey(key)) return;

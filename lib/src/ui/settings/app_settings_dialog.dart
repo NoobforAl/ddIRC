@@ -599,6 +599,36 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
         const AppLockSection(),
         const SettingsRule(),
       ],
+      // The keys work on a phone with a keyboard too. Listed only where there
+      // is sure to be one.
+      if (switch (defaultTargetPlatform) {
+        TargetPlatform.windows ||
+        TargetPlatform.linux ||
+        TargetPlatform.macOS => true,
+        _ => false,
+      })
+        const SettingsSection(
+          label: 'Keyboard',
+          children: [
+            SettingsReadout(
+              label: 'Tab',
+              value: 'Complete a nickname; again for the next one',
+            ),
+            SettingsReadout(
+              label: 'Up, Down',
+              value: 'In an empty message box, what you sent before',
+            ),
+            SettingsReadout(
+              label: 'Ctrl+Tab',
+              value: 'Next conversation; with Shift, the one before',
+            ),
+            SettingsReadout(
+              label: 'Ctrl+1 to 9',
+              value: 'That network in the list, if it is connected',
+            ),
+            SettingsReadout(label: 'Ctrl+F', value: 'Search this conversation'),
+          ],
+        ),
       SettingsSection(
         label: 'Logging',
         children: [

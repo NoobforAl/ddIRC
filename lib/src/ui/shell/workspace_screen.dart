@@ -1,9 +1,11 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../model/ircconfig.dart';
 import '../../model/profile.dart';
 import '../../model/proxy.dart';
+import '../../model/session.dart';
 import '../../model/tor.dart';
 import '../../model/workspace.dart';
 import '../../theme.dart';
@@ -28,8 +30,62 @@ import '../design/touchable.dart';
 /// One screen rather than a connect screen that pushes a session screen. With
 /// several connections live at once there is no "the" session to push, and
 /// popping back would have meant tearing one down.
-class WorkspaceScreen extends StatelessWidget {
+class WorkspaceScreen extends StatefulWidget {
   const WorkspaceScreen({super.key});
+
+  @override
+  State<WorkspaceScreen> createState() => _WorkspaceScreenState();
+}
+
+class _WorkspaceScreenState extends State<WorkspaceScreen> {
+  /// Where the keyboard is when it is nowhere in particular, so that switching
+  /// works before anything has been clicked.
+  final _keys = FocusNode(debugLabel: 'workspace', skipTraversal: true);
+
+  @override
+  void dispose() {
+    _keys.dispose();
+    super.dispose();
+  }
+
+  Map<ShortcutActivator, VoidCallback> _shortcuts(Workspace workspace) {
+    void network(int index) {
+      final profiles = workspace.profiles.profiles;
+      if (index >= profiles.length) return;
+      // Only to one that is up. Connecting is a decision, and a slip of a key is
+      // not one.
+      if (!workspace.isConnected(profiles[index].id)) return;
+      if (workspace.activeProfileId == profiles[index].id) return;
+      workspace.select(profiles[index].id);
+      // The box that had the keyboard has gone with the network it was for.
+      _keys.requestFocus();
+    }
+
+    return {
+      const SingleActivator(LogicalKeyboardKey.tab, control: true): () =>
+          workspace.active?.selectNext(),
+      const SingleActivator(
+        LogicalKeyboardKey.tab,
+        control: true,
+        shift: true,
+      ): () =>
+          workspace.active?.selectNext(backwards: true),
+      for (final (index, key) in const [
+        LogicalKeyboardKey.digit1,
+        LogicalKeyboardKey.digit2,
+        LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.digit4,
+        LogicalKeyboardKey.digit5,
+        LogicalKeyboardKey.digit6,
+        LogicalKeyboardKey.digit7,
+        LogicalKeyboardKey.digit8,
+        LogicalKeyboardKey.digit9,
+      ].indexed) ...{
+        SingleActivator(key, control: true): () => network(index),
+        SingleActivator(key, meta: true): () => network(index),
+      },
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +96,21 @@ class WorkspaceScreen extends StatelessWidget {
 
     final session = workspace.active;
 
+    return CallbackShortcuts(
+      bindings: _shortcuts(workspace),
+      child: Focus(
+        focusNode: _keys,
+        autofocus: true,
+        child: _screen(context, workspace, session),
+      ),
+    );
+  }
+
+  Widget _screen(
+    BuildContext context,
+    Workspace workspace,
+    SessionModel? session,
+  ) {
     return Scaffold(
       body: SafeArea(
         // The one measurement in the app. Taken here, inside the safe area and

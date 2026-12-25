@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../model/chat_state.dart';
+import '../../model/composing.dart';
 import '../../model/history.dart';
 import '../../model/marks.dart';
 import '../../model/profile.dart';
@@ -193,7 +194,103 @@ class _SessionScreenState extends State<SessionScreen> {
     _composerFocus.requestFocus();
   }
 
+  /// The completion Tab is going through: where the nick starts, who fits, which
+  /// one is in the box, and the box as that left it. Anything else in the box
+  /// means the user has moved on.
+  ({int start, List<String> nicks, int at, TextEditingValue shown})? _tabbing;
+
+  /// Put a nick where one was begun, and the next one on the next press.
+  bool _completeNick({required bool backwards}) {
+    final value = _composer.value;
+    final going = _tabbing;
+    final int start;
+    final List<String> nicks;
+    final int at;
+    if (going != null && going.shown.text == value.text) {
+      start = going.start;
+      nicks = going.nicks;
+      at = (going.at + (backwards ? -1 : 1)) % nicks.length;
+    } else {
+      final conversation = session.active;
+      final caret = value.selection.baseOffset;
+      if (conversation == null || !value.selection.isCollapsed || caret < 1) {
+        return false;
+      }
+      start = value.text.lastIndexOf(RegExp(r'\s'), caret - 1) + 1;
+      if (start >= caret) return false;
+      nicks = nicksStartingWith(
+        conversation,
+        value.text.substring(start, caret),
+      );
+      if (nicks.isEmpty) return false;
+      at = backwards ? nicks.length - 1 : 0;
+    }
+    final end = going != null && going.shown.text == value.text
+        ? going.shown.selection.baseOffset
+        : value.selection.baseOffset;
+    // The way everybody addresses somebody at the start of a line.
+    final nick = '${nicks[at]}${start == 0 ? ': ' : ' '}';
+    final shown = TextEditingValue(
+      text: value.text.replaceRange(start, end, nick),
+      selection: TextSelection.collapsed(offset: start + nick.length),
+    );
+    _composer.value = shown;
+    _tabbing = (start: start, nicks: nicks, at: at, shown: shown);
+    return true;
+  }
+
+  /// Which sent line is in the box, counted from the newest, and its text. Up
+  /// and Down only move through them while it is untouched.
+  ({int back, String text})? _recalled;
+
+  bool _recall({required bool older}) {
+    final name = session.active?.name;
+    if (name == null) return false;
+    final text = _composer.text;
+    final recalled = _recalled?.text == text ? _recalled : null;
+    if (recalled == null && (text.isNotEmpty || !older)) return false;
+    final sent = SentLines.instance.of(session.profileId, name);
+    final back = (recalled?.back ?? -1) + (older ? 1 : -1);
+    // The oldest stays where it is rather than letting the caret jump.
+    if (back >= sent.length) return recalled != null;
+    final line = back < 0 ? '' : sent[sent.length - 1 - back];
+    _composer.value = TextEditingValue(
+      text: line,
+      selection: TextSelection.collapsed(offset: line.length),
+    );
+    _recalled = back < 0 ? null : (back: back, text: line);
+    // What was just put in the box may be a command, and its suggestions would
+    // take the next press of the same key.
+    _dismissed = true;
+    _redrawSuggestions();
+    return true;
+  }
+
   KeyEventResult _onComposerKey(FocusNode node, KeyEvent event) {
+    final result = _onSuggestionKey(node, event);
+    if (result == KeyEventResult.handled || event is KeyUpEvent) return result;
+    final keys = HardwareKeyboard.instance;
+    // Still being composed by an input method, whose keys these are.
+    if (_composer.value.isComposingRangeValid ||
+        keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isMetaPressed) {
+      return result;
+    }
+    final done = switch (event.logicalKey) {
+      LogicalKeyboardKey.tab => _completeNick(backwards: keys.isShiftPressed),
+      LogicalKeyboardKey.arrowUp when !keys.isShiftPressed => _recall(
+        older: true,
+      ),
+      LogicalKeyboardKey.arrowDown when !keys.isShiftPressed => _recall(
+        older: false,
+      ),
+      _ => false,
+    };
+    return done ? KeyEventResult.handled : result;
+  }
+
+  KeyEventResult _onSuggestionKey(FocusNode node, KeyEvent event) {
     // Escape backs out of a reply before it does anything else: it is the
     // most recent thing the user chose, so it is the first thing to undo.
     if (event is KeyDownEvent &&
@@ -574,6 +671,9 @@ class _SessionScreenState extends State<SessionScreen> {
               excerpt: excerpt ?? message.spans.map((s) => s.text).join(),
             ),
     );
+    if (error == null && active != null) {
+      SentLines.instance.add(session.profileId, active.name, text);
+    }
     if (!mounted) return;
     if (error != null) _giveBack(text, active?.name, replying);
     // A rejected command is the user's own typing coming back at them, so it
