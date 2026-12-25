@@ -3,14 +3,20 @@
 [![Lint](https://github.com/NoobforAl/ddIRC/actions/workflows/lint.yml/badge.svg)](https://github.com/NoobforAl/ddIRC/actions/workflows/lint.yml)
 [![Test](https://github.com/NoobforAl/ddIRC/actions/workflows/test.yml/badge.svg)](https://github.com/NoobforAl/ddIRC/actions/workflows/test.yml)
 [![codecov](https://codecov.io/gh/NoobforAl/ddIRC/graph/badge.svg)](https://codecov.io/gh/NoobforAl/ddIRC)
+[![Release](https://img.shields.io/github/v/release/NoobforAl/ddIRC?include_prereleases)](https://github.com/NoobforAl/ddIRC/releases)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
-A minimal, modern chat client for IRC and XMPP. Android-first, built on a
-reusable native core.
+A minimal, private-by-default chat client for **IRC** and **XMPP** (Jabber), with
+**Tor** built in. For Android first, and for Windows and Linux. The interface is
+Flutter; the protocols are a reusable Rust core.
+
+[Download](#install) · [What it does](#what-it-does) · [Documentation](#documentation) · [Privacy](docs/privacy.md) · [Security](SECURITY.md)
 
 > [!WARNING]
 > **Read this first.** ddIRC connects and it works, but it has not been
-> through a security review, it has not been run by many people, and the iOS,
-> macOS and Linux builds have never been run. Read
+> through a security review, and it has not been run by many people. The Linux
+> build is made and its installer tested by CI, but nobody has used the app there;
+> the iOS and macOS builds have never been run. Read
 > [the local server](docs/local-server.md) before turning it on, and treat this the way you would treat any client
 > you had just compiled yourself.
 
@@ -41,15 +47,23 @@ anything that matters.
   replies. Nothing is sent without your approval.
 
 **Not yet:** the Windows installer is unsigned, so SmartScreen warns on first
-run. Sending a file through a proxy is refused. macOS and Linux are configured
-but have never been built.
+run. Sending a file through a proxy is refused. There is no macOS or iOS
+download: both are configured, and neither has been run.
 
 ## Install
 
-Download the Android APK or the Windows installer from
-[Releases](https://github.com/NoobforAl/ddIRC/releases). The Windows installer
-is per-user and never asks for administrator rights. To build from source, see
-[docs/building.md](docs/building.md).
+Every version so far is a pre-release. Get it from
+[Releases](https://github.com/NoobforAl/ddIRC/releases):
+
+| System | File |
+|---|---|
+| Android | `ddIRC-<version>.apk` |
+| Windows (x64) | `ddIRC-<version>-windows-x64-setup.exe` |
+| Linux (x64) | `ddIRC-<version>-linux-x64-installer.sh`, run with `sh` |
+
+The Windows and Linux installers are per-user and never ask for administrator
+rights. `SHA256SUMS`, beside them, is for checking a download. To build from
+source, see [docs/building.md](docs/building.md).
 
 ## Documentation
 
