@@ -5,6 +5,8 @@
 //! nothing from the `irc` crate can leak into Dart, and the shapes here can be
 //! tuned for Dart ergonomics without disturbing the core.
 
+use std::collections::HashMap;
+
 use ddirc_core::api::{events, types};
 use ddirc_core::dcc;
 use ddirc_core::media;
@@ -505,6 +507,8 @@ pub struct ServerConfig {
     pub username: Option<String>,
     pub realname: Option<String>,
     pub channels: Vec<String>,
+    /// The passwords of those that have one, by channel name.
+    pub channel_keys: Option<HashMap<String, String>>,
     pub sasl_account: Option<String>,
     pub sasl_password: Option<String>,
     pub nickserv_password: Option<String>,
@@ -934,6 +938,13 @@ impl From<ServerConfig> for types::ServerConfig {
             username: config.username.filter(|v| !v.is_empty()),
             realname: config.realname.filter(|v| !v.is_empty()),
             channels: config.channels,
+            channel_keys: config
+                .channel_keys
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(_, key)| !key.is_empty())
+                .map(|(channel, key)| (channel.to_lowercase(), zeroize::Zeroizing::new(key)))
+                .collect(),
             sasl_account: config.sasl_account.filter(|v| !v.is_empty()),
             sasl_password: secret(config.sasl_password),
             nickserv_password: secret(config.nickserv_password),

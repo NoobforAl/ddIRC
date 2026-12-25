@@ -2404,6 +2404,14 @@ impl SseDecode for flutter_rust_bridge::for_generated::anyhow::Error {
     }
 }
 
+impl SseDecode for std::collections::HashMap<String, String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <Vec<(String, String)>>::sse_decode(deserializer);
+        return inner.into_iter().collect();
+    }
+}
+
 impl SseDecode
     for StreamSink<crate::api::types::IrcEvent, flutter_rust_bridge::for_generated::SseCodec>
 {
@@ -3075,6 +3083,18 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<(String, String)>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::RemovedItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3166,6 +3186,19 @@ impl SseDecode for crate::api::types::MemberView {
             away: var_away,
             sort_key: var_sortKey,
         };
+    }
+}
+
+impl SseDecode for Option<std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<std::collections::HashMap<String, String>>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
     }
 }
 
@@ -3361,6 +3394,15 @@ impl SseDecode for crate::api::types::ProxyConfig {
     }
 }
 
+impl SseDecode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_field0 = <String>::sse_decode(deserializer);
+        let mut var_field1 = <String>::sse_decode(deserializer);
+        return (var_field0, var_field1);
+    }
+}
+
 impl SseDecode for crate::api::types::RemovedItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3397,6 +3439,8 @@ impl SseDecode for crate::api::types::ServerConfig {
         let mut var_username = <Option<String>>::sse_decode(deserializer);
         let mut var_realname = <Option<String>>::sse_decode(deserializer);
         let mut var_channels = <Vec<String>>::sse_decode(deserializer);
+        let mut var_channelKeys =
+            <Option<std::collections::HashMap<String, String>>>::sse_decode(deserializer);
         let mut var_saslAccount = <Option<String>>::sse_decode(deserializer);
         let mut var_saslPassword = <Option<String>>::sse_decode(deserializer);
         let mut var_nickservPassword = <Option<String>>::sse_decode(deserializer);
@@ -3411,6 +3455,7 @@ impl SseDecode for crate::api::types::ServerConfig {
             username: var_username,
             realname: var_realname,
             channels: var_channels,
+            channel_keys: var_channelKeys,
             sasl_account: var_saslAccount,
             sasl_password: var_saslPassword,
             nickserv_password: var_nickservPassword,
@@ -4522,6 +4567,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ServerConfig {
             self.username.into_into_dart().into_dart(),
             self.realname.into_into_dart().into_dart(),
             self.channels.into_into_dart().into_dart(),
+            self.channel_keys.into_into_dart().into_dart(),
             self.sasl_account.into_into_dart().into_dart(),
             self.sasl_password.into_into_dart().into_dart(),
             self.nickserv_password.into_into_dart().into_dart(),
@@ -4774,6 +4820,13 @@ impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(format!("{:?}", self), serializer);
+    }
+}
+
+impl SseEncode for std::collections::HashMap<String, String> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<(String, String)>>::sse_encode(self.into_iter().collect(), serializer);
     }
 }
 
@@ -5342,6 +5395,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<(String, String)> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <(String, String)>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::RemovedItem> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5404,6 +5467,16 @@ impl SseEncode for crate::api::types::MemberView {
         <Option<String>>::sse_encode(self.prefix, serializer);
         <bool>::sse_encode(self.away, serializer);
         <String>::sse_encode(self.sort_key, serializer);
+    }
+}
+
+impl SseEncode for Option<std::collections::HashMap<String, String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <std::collections::HashMap<String, String>>::sse_encode(value, serializer);
+        }
     }
 }
 
@@ -5557,6 +5630,14 @@ impl SseEncode for crate::api::types::ProxyConfig {
     }
 }
 
+impl SseEncode for (String, String) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.0, serializer);
+        <String>::sse_encode(self.1, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::RemovedItem {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5584,6 +5665,10 @@ impl SseEncode for crate::api::types::ServerConfig {
         <Option<String>>::sse_encode(self.username, serializer);
         <Option<String>>::sse_encode(self.realname, serializer);
         <Vec<String>>::sse_encode(self.channels, serializer);
+        <Option<std::collections::HashMap<String, String>>>::sse_encode(
+            self.channel_keys,
+            serializer,
+        );
         <Option<String>>::sse_encode(self.sasl_account, serializer);
         <Option<String>>::sse_encode(self.sasl_password, serializer);
         <Option<String>>::sse_encode(self.nickserv_password, serializer);

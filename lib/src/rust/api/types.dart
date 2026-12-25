@@ -652,6 +652,9 @@ class ServerConfig {
   final String? username;
   final String? realname;
   final List<String> channels;
+
+  /// The passwords of those that have one, by channel name.
+  final Map<String, String>? channelKeys;
   final String? saslAccount;
   final String? saslPassword;
   final String? nickservPassword;
@@ -673,6 +676,7 @@ class ServerConfig {
     this.username,
     this.realname,
     required this.channels,
+    this.channelKeys,
     this.saslAccount,
     this.saslPassword,
     this.nickservPassword,
@@ -690,6 +694,7 @@ class ServerConfig {
       username.hashCode ^
       realname.hashCode ^
       channels.hashCode ^
+      channelKeys.hashCode ^
       saslAccount.hashCode ^
       saslPassword.hashCode ^
       nickservPassword.hashCode ^
@@ -709,6 +714,7 @@ class ServerConfig {
           username == other.username &&
           realname == other.realname &&
           channels == other.channels &&
+          channelKeys == other.channelKeys &&
           saslAccount == other.saslAccount &&
           saslPassword == other.saslPassword &&
           nickservPassword == other.nickservPassword &&

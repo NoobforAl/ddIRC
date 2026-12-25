@@ -69,6 +69,30 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(_keychain, null);
   });
 
+  group('channel passwords', () {
+    test('are kept in the keychain and nowhere else', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), channelKeys: {'#secret': 'letmein'});
+      expect(await store.channelKeysFor('a'), {'#secret': 'letmein'});
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in prefs.getKeys()) {
+        expect('${prefs.get(key)}', isNot(contains('letmein')));
+      }
+      // Null leaves them, empty clears them.
+      await store.save(_profile('a'));
+      expect(await store.channelKeysFor('a'), isNotEmpty);
+      await store.save(_profile('a'), channelKeys: {});
+      expect(fakeKeychain, isEmpty);
+    });
+
+    test('go when the network does', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), channelKeys: {'#secret': 'letmein'});
+      await store.remove('a');
+      expect(fakeKeychain, isEmpty);
+    });
+  });
+
   group('saving', () {
     test('does not wait for the keychain to write the network', () async {
       final store = await ProfileStore.load();

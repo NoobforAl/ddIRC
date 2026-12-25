@@ -614,7 +614,10 @@ impl Actor {
         let wanted = config
             .channels
             .iter()
-            .map(|channel| (channel.clone(), None))
+            .map(|channel| {
+                let key = config.channel_keys.get(&channel.to_lowercase()).cloned();
+                (channel.clone(), key)
+            })
             .collect();
         Self {
             config,
@@ -3603,6 +3606,38 @@ mod tests {
                     if reason.as_deref() == Some("kicked by alice")
             )),
             "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_configured_channel_is_joined_with_its_password() {
+        let (tx, _rx) = mpsc::channel(256);
+        let config = ServerConfig {
+            nickname: "ddirc".to_owned(),
+            channels: vec!["#Secret".to_owned(), "#open".to_owned()],
+            channel_keys: HashMap::from([(
+                "#secret".to_owned(),
+                Zeroizing::new("letmein".to_owned()),
+            )]),
+            ..Default::default()
+        };
+        assert!(!format!("{config:?}").contains("letmein"));
+        let mut actor = Actor::new(config, tx);
+        let mut outgoing = VecDeque::new();
+        feed(&mut actor, &mut outgoing, ":srv 001 ddirc :Welcome");
+        let joins: Vec<_> = outgoing
+            .into_iter()
+            .filter_map(|m| match m.command {
+                Irc::JOIN(channel, key, _) => Some((channel, key)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                ("#Secret".to_owned(), Some("letmein".to_owned())),
+                ("#open".to_owned(), None)
+            ]
         );
     }
 

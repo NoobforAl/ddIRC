@@ -235,6 +235,7 @@ class Profile {
     String? saslPassword,
     String? serverPassword,
     String? nickservPassword,
+    Map<String, String>? channelKeys,
     ProxyConfig? proxy,
     ProxyConfig? fileProxy,
     String? nicknameOverride,
@@ -253,6 +254,7 @@ class Profile {
       nickname: nick,
       altNicks: fallback,
       channels: channels,
+      channelKeys: channelKeys,
       saslAccount: (saslAccount ?? '').isEmpty ? null : saslAccount,
       saslPassword: (saslPassword ?? '').isEmpty ? null : saslPassword,
       serverPassword: (serverPassword ?? '').isEmpty ? null : serverPassword,
@@ -389,6 +391,7 @@ class ProfileStore extends ChangeNotifier {
   static const _proxySecretPrefix = 'proxy.server.';
   static const _serverPassPrefix = 'server-pass.';
   static const _nickservPrefix = 'nickserv.';
+  static const _channelKeysPrefix = 'channel-keys.';
 
   /// The names, never the values, of secrets in [_unsettled].
   static const _kUnsettled = 'profiles.unsettledSecrets';
@@ -481,8 +484,11 @@ class ProfileStore extends ChangeNotifier {
 
   /// Add or replace a profile, optionally rewriting its stored secrets.
   ///
-  /// Each of `password`, `proxyPassword`, `serverPassword` and
-  /// `nickservPassword` distinguishes three cases: null leaves whatever is
+  /// `channelKeys` are the passwords of the profile's channels, by lower-case
+  /// name, all of them at once.
+  ///
+  /// Each of `password`, `proxyPassword`, `serverPassword`, `nickservPassword`
+  /// and `channelKeys` distinguishes three cases: null leaves whatever is
   /// stored alone (so editing a profile does not silently wipe a credential),
   /// an empty string clears it, and anything else replaces it.
   ///
@@ -500,6 +506,7 @@ class ProfileStore extends ChangeNotifier {
     String? proxyPassword,
     String? serverPassword,
     String? nickservPassword,
+    Map<String, String>? channelKeys,
   }) async {
     final index = _profiles.indexWhere((p) => p.id == profile.id);
     // Nothing is stored under an id that did not exist until now, so there is
@@ -530,6 +537,16 @@ class ProfileStore extends ChangeNotifier {
       ),
       (_serverPassPrefix, serverPassword, true, false),
       (_nickservPrefix, nickservPassword, true, false),
+      (
+        _channelKeysPrefix,
+        channelKeys == null
+            ? null
+            : channelKeys.isEmpty
+            ? ''
+            : jsonEncode(channelKeys),
+        true,
+        false,
+      ),
     ]) {
       final key = '$prefix${profile.id}';
       // One that could not be cleared last time is tried again. Not one that a
@@ -595,6 +612,7 @@ class ProfileStore extends ChangeNotifier {
       await _writeSecret(_proxySecretPrefix, id, '');
       await _writeSecret(_serverPassPrefix, id, '');
       await _writeSecret(_nickservPrefix, id, '');
+      await _writeSecret(_channelKeysPrefix, id, '');
     });
     await _write();
   }
@@ -613,6 +631,24 @@ class ProfileStore extends ChangeNotifier {
   /// The stored NickServ password, or null.
   Future<String?> nickservPasswordFor(String id) =>
       _readSecret(_nickservPrefix, id);
+
+  /// The stored channel passwords, by lower-case name. Empty when there are none.
+  Future<Map<String, String>> channelKeysFor(String id) async {
+    final stored = await _readSecret(_channelKeysPrefix, id);
+    if (stored == null) return const {};
+    try {
+      final decoded = jsonDecode(stored);
+      return {
+        if (decoded is Map<String, Object?>)
+          for (final MapEntry(:key, :value) in decoded.entries)
+            if (value is String) key: value,
+      };
+    } on FormatException {
+      // Not echoed: what could not be read is somebody's passwords.
+      debugPrint('stored channel passwords could not be read');
+      return const {};
+    }
+  }
 
   Future<String?> _readSecret(String prefix, String id) async {
     if (_unsettled.contains('$prefix$id')) return null;

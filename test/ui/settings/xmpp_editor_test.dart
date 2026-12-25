@@ -139,6 +139,41 @@ void main() {
     protocol: NetworkProtocol.xmpp,
   );
 
+  group('a channel password', () {
+    testWidgets('typed after the name goes to the keychain only', (
+      tester,
+    ) async {
+      final store = await open(tester);
+      await type(tester, 'Address', 'irc.example.org');
+      await type(tester, 'Nickname', 'someone');
+      await type(tester, 'Channels', '#open, #Team letmein');
+      await save(tester);
+      final saved = store.profiles.single;
+      expect(saved.channels, ['#open', '#Team']);
+      expect(await store.channelKeysFor(saved.id), {'#team': 'letmein'});
+    });
+
+    testWidgets('is kept while its channel is, and dropped with it', (
+      tester,
+    ) async {
+      const profile = Profile(
+        id: 'irc',
+        name: 'example',
+        host: 'irc.example.org',
+        port: 6697,
+        nickname: 'someone',
+        channels: ['#a', '#b'],
+      );
+      keychain['channel-keys.irc'] = '{"#a":"one","#b":"two"}';
+      final store = await open(tester, profile: profile);
+      expect(find.text('Password stored for #a, #b.'), findsOneWidget);
+      await type(tester, 'Channels', '#a, #c three');
+      await save(tester);
+      expect(store.profiles.single.channels, ['#a', '#c']);
+      expect(await store.channelKeysFor('irc'), {'#a': 'one', '#c': 'three'});
+    });
+  });
+
   group('closing', () {
     testWidgets('the X asks before throwing away what was typed', (
       tester,

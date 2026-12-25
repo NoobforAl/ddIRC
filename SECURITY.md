@@ -86,6 +86,8 @@ only, and every property below is a deliberate one.
 - **A per-server "Direct" choice is explicit.** It is a selected option, not an
   empty field, so a network is never exempted from the proxy by accident. The
   editor says plainly that such a network will still see the user's address.
+- **Channel passwords live in the platform keychain.** One typed after a channel's
+  name in a network's settings is taken out of the list before the list is saved.
 - **Proxy credentials live in the platform keychain**, alongside the SASL
   password and never in `shared_preferences`. On the Rust side they are held in
   `Zeroizing` and validated to SOCKS5's 1–255 byte range before use. RFC 1929

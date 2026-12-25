@@ -5,6 +5,7 @@
 //! or protocol internals, and it leaves us free to change or vendor the
 //! underlying crate without touching Dart.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use zeroize::Zeroizing;
@@ -174,6 +175,8 @@ pub struct ServerConfig {
     pub realname: Option<String>,
     /// Channels to join once registered.
     pub channels: Vec<String>,
+    /// The passwords of those that have one, by channel name in lower case.
+    pub channel_keys: HashMap<String, Zeroizing<String>>,
 
     /// SASL account name. Requires `sasl_password`.
     pub sasl_account: Option<String>,
@@ -230,6 +233,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("username", &self.username)
             .field("realname", &self.realname)
             .field("channels", &self.channels)
+            .field("channel_keys", &self.channel_keys.len())
             .field("sasl_account", &self.sasl_account)
             .field("sasl_password", &shown(&self.sasl_password))
             .field("nickserv_password", &shown(&self.nickserv_password))

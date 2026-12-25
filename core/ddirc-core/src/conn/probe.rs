@@ -254,6 +254,7 @@ mod tests {
             username: None,
             realname: None,
             channels: Vec::new(),
+            channel_keys: std::collections::HashMap::new(),
             sasl_account: None,
             sasl_password: None,
             nickserv_password: None,

@@ -170,6 +170,31 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
 
   Route<dynamic>? _route;
 
+  /// The channels with a password stored, by lower-case name. Which, and not
+  /// what it is.
+  Set<String> _keyedChannels = const {};
+
+  /// What the channel passwords come to once this is saved, or null to leave
+  /// them alone: the ones just typed, over the stored ones of the channels
+  /// that are still here.
+  Future<Map<String, String>?> _channelKeys(ProfileStore store) async {
+    if (_protocol == NetworkProtocol.xmpp) return null;
+    final entries = parseChannels(_text(_Input.channels))
+        .map(splitChannel)
+        .toList();
+    final typed = {for (final (name, key) in entries) name.toLowerCase(): ?key};
+    final stored = _isNew
+        ? const <String, String>{}
+        : await store.channelKeysFor(_id);
+    final names = {for (final (name, _) in entries) name.toLowerCase()};
+    final kept = {
+      for (final MapEntry(:key, :value) in stored.entries)
+        if (names.contains(key)) key: value,
+    };
+    if (typed.isEmpty && kept.length == stored.length) return null;
+    return {...kept, ...typed};
+  }
+
   /// Which protocol this account speaks.
   ///
   /// Chosen when adding and not offered again afterwards: switching a saved
@@ -323,6 +348,15 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
         }
       }),
     );
+    if (!profile.isXmpp && profile.channels.isNotEmpty) {
+      unawaited(
+        store.channelKeysFor(profile.id).then((keys) {
+          if (mounted && keys.isNotEmpty) {
+            setState(() => _keyedChannels = keys.keys.toSet());
+          }
+        }),
+      );
+    }
     unawaited(
       store.nickservPasswordFor(profile.id).then((value) {
         if (mounted && value != null) {
@@ -483,6 +517,7 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
             : null,
         serverPassword: touched(_Input.serverPassword),
         nickservPassword: touched(_Input.nickservPassword),
+        channelKeys: await _channelKeys(store),
       );
     } catch (e) {
       if (!mounted) return;
@@ -832,8 +867,18 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
                   help:
                       'Joined automatically whenever this network connects. They '
                       'fill the channel list rather than opening a tab each, so '
-                      'saving a dozen does not mean landing in a dozen.',
+                      'saving a dozen does not mean landing in a dozen.\n\n'
+                      'For a channel with a password, write it after the name: '
+                      '#team secret. It is kept in the platform keychain and '
+                      'not shown here again.',
                 ),
+                if (_channelList()
+                        .where((c) => _keyedChannels.contains(c.toLowerCase()))
+                        .toList()
+                    case final keyed when keyed.isNotEmpty)
+                  SettingsNote(
+                    text: 'Password stored for ${keyed.join(', ')}.',
+                  ),
                 _suggestedChannels(t),
                 SettingsSwitch(
                   label: 'Connect at launch',
@@ -1337,7 +1382,16 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   }
 
   /// The channels field, parsed. The same split the profile is built with.
-  List<String> _channelList() => parseChannels(_text(_Input.channels));
+  ///
+  /// Names only on IRC: the profile is written to the app's settings, and a
+  /// password typed after a name goes to the keychain instead. See
+  /// [_channelKeys].
+  List<String> _channelList() {
+    final entries = parseChannels(_text(_Input.channels));
+    return _protocol == NetworkProtocol.xmpp
+        ? entries
+        : [for (final entry in entries) splitChannel(entry).$1];
+  }
 
   /// Add or remove one channel, leaving every other entry where it was.
   ///
@@ -1347,7 +1401,8 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
   /// field's own listener calls setState, which repaints the chips.
   void _toggleChannel(String name) {
     _fields[_Input.channels]!.text = toggleChannel(
-      _channelList(),
+      // As typed, so that a password already entered stays.
+      parseChannels(_text(_Input.channels)),
       name,
     ).join(', ');
   }

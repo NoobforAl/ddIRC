@@ -43,7 +43,9 @@ once, when whoever holds it leaves or renames in a channel you share. Not after
 you have picked another yourself.
 
 **Getting into channels, and putting people out.** `/join #channel password` for
-one that has a password. *Browse channels* joins any name you type, listed or not.
+one that has a password; for a channel joined at every connect, write the password
+after its name in the **Channels** field of the network, and it is kept in the
+platform keychain. *Browse channels* joins any name you type, listed or not.
 An invitation appears above the message box with a **Join** button and is never
 followed by itself; people you have blocked cannot send one. `/kick nick reason`
 asks the server to remove somebody.

@@ -243,6 +243,9 @@ class Workspace extends ChangeNotifier {
       final nickservPassword = irc
           ? await profiles.nickservPasswordFor(profile.id)
           : null;
+      final channelKeys = irc && profile.channels.isNotEmpty
+          ? await profiles.channelKeysFor(profile.id)
+          : null;
       // An identity's nick stands in for the one typed on the profile. Minted
       // once and remembered per network, so a reconnect is the same handle;
       // resolved here rather than on the profile because it lives in the
@@ -292,6 +295,7 @@ class Workspace extends ChangeNotifier {
           saslPassword: password,
           serverPassword: serverPassword,
           nickservPassword: nickservPassword,
+          channelKeys: channelKeys,
           proxy: proxy,
           fileProxy: fileProxy,
           nicknameOverride: personaNick,
