@@ -322,7 +322,7 @@ impl Session {
             .values_mut()
             .filter_map(|channel| {
                 let mut member = channel.members.remove(&old_key)?;
-                member.nick = new_display.clone();
+                member.nick.clone_from(&new_display);
                 channel.members.insert(new_key.clone(), member);
                 Some(channel.name.clone())
             })

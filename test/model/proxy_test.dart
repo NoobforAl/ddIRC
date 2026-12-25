@@ -195,7 +195,7 @@ void main() {
       expect(await resolveProxy(local, settings, profiles), isNull);
     });
 
-    test('and does not mistake anything else for this machine', () async {
+    test('and does not mistake anything else for this machine', () {
       // The test errs towards saying no, because a host wrongly called
       // loopback would connect in the clear.
       expect(isLoopback('127.0.0.1'), isTrue);

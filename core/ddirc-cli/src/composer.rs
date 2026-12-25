@@ -126,7 +126,7 @@ pub fn places(area: Rect, label_width: u16, hint_width: u16) -> Places {
 ///
 /// `cursor` is false while something is on top of the bar: the cursor belongs
 /// to whatever has the keys, and one blinking under a popup says the wrong thing.
-pub fn render(frame: &mut Frame, area: Rect, composer: &Composer, cursor: bool) {
+pub fn render(frame: &mut Frame<'_>, area: Rect, composer: &Composer<'_>, cursor: bool) {
     if area.width == 0 || area.height == 0 {
         return;
     }

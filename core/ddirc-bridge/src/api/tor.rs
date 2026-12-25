@@ -66,7 +66,9 @@ fn service() -> &'static Mutex<Option<TorService>> {
 /// the app's own private storage: the cache is not secret, but the guard list
 /// is a record of how this machine reaches the network.
 pub fn tor_start(data_dir: String) -> Result<u16, String> {
-    let mut guard = service().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = service()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(running) = guard.as_ref() {
         return Ok(running.port());
     }
@@ -85,7 +87,10 @@ pub fn tor_start(data_dir: String) -> Result<u16, String> {
 /// nothing should quietly fall back to a direct route it was never given
 /// permission to take.
 pub fn tor_stop() {
-    let taken = service().lock().unwrap_or_else(|e| e.into_inner()).take();
+    let taken = service()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(service) = taken {
         runtime().block_on(service.stop());
     }
@@ -98,9 +103,9 @@ pub fn tor_stop() {
 pub fn tor_port() -> Option<u16> {
     service()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
-        .map(|s| s.port())
+        .map(ddirc_tor::TorService::port)
 }
 
 /// Follow the bootstrap. In Dart this is a `Stream`.
@@ -110,7 +115,9 @@ pub fn tor_port() -> Option<u16> {
 /// The stream ends when Tor stops.
 pub fn tor_status_stream(sink: StreamSink<TorStatus>) -> Result<(), String> {
     let mut watch = {
-        let guard = service().lock().unwrap_or_else(|e| e.into_inner());
+        let guard = service()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let service = guard.as_ref().ok_or("Tor is not running")?;
         service.watch()
     };

@@ -238,10 +238,11 @@ mod tests {
 
     #[test]
     fn clock_going_backwards_does_not_panic() {
-        let t0 = Instant::now() + Duration::from_secs(10);
+        let earlier = Instant::now();
+        let t0 = earlier + Duration::from_secs(5);
         let mut bucket = TokenBucket::new(2, 1.0, t0);
         // An earlier `now` must be treated as no elapsed time, not a negative.
-        assert!(bucket.try_consume(t0 - Duration::from_secs(5)));
+        assert!(bucket.try_consume(earlier));
         assert!(bucket.available() <= 2.0);
     }
 

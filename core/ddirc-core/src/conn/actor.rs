@@ -1854,8 +1854,7 @@ impl Actor {
         let id = self.transfers.next();
         let filename = PathBuf::from(&path)
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
+            .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
 
         // The rule this whole module exists to keep. Behind a proxy a normal
         // offer would publish the address the proxy is there to hide, and the

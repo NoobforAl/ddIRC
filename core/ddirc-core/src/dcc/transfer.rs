@@ -1046,7 +1046,7 @@ mod tests {
         // And nothing is left behind under the partial name.
         let leftovers: Vec<_> = std::fs::read_dir(&inbox)
             .unwrap()
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(leftovers, vec!["arrived.bin".to_owned()]);

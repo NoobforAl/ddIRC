@@ -145,7 +145,13 @@ fn prepare_dir(dir: &Path) -> Result<(), IdentityError> {
         }
     }
 
-    #[cfg_attr(not(unix), allow(unused_variables))]
+    #[cfg_attr(
+        not(unix),
+        allow(
+            unused_variables,
+            reason = "only the permission check on unix reads it"
+        )
+    )]
     let existed = dir.exists();
     fs::create_dir_all(dir).map_err(to_io)?;
 

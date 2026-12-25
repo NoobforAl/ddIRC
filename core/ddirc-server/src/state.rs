@@ -178,8 +178,7 @@ fn truncate(text: &str, max: usize) -> String {
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Whether `name` is a channel rather than a nick.
@@ -704,7 +703,7 @@ impl Network {
         };
         // Sent while still a member, so the leaver sees their own PART too —
         // that is the acknowledgement the command has taken effect.
-        self.broadcast(&key, part.clone(), None);
+        self.broadcast(&key, part, None);
         self.emit(EventKind::Parted {
             nick: self.nick_of(id),
             channel: self.channels[&key].name.clone(),
@@ -1124,15 +1123,14 @@ impl Network {
     fn nick_of(&self, id: ClientId) -> String {
         self.clients
             .get(&id)
-            .map(|c| c.nick().to_owned())
-            .unwrap_or_else(|| "*".to_owned())
+            .map_or_else(|| "*".to_owned(), |c| c.nick().to_owned())
     }
 
     fn prefix_of(&self, id: ClientId) -> Prefix {
-        self.clients
-            .get(&id)
-            .map(Client::prefix)
-            .unwrap_or_else(|| Prefix::ServerName(self.server_name.clone()))
+        self.clients.get(&id).map_or_else(
+            || Prefix::ServerName(self.server_name.clone()),
+            Client::prefix,
+        )
     }
 
     /// Move a nick to `id`, releasing whatever it held before.

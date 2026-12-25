@@ -60,8 +60,10 @@ lint` runs clippy with `-D warnings`, so a warning is a failure.
 - A curated set, not `clippy::pedantic`. Do not add pedantic wholesale; add a single lint
   only if the tree already passes it or you fix every hit in the same change.
 - Generated `frb_generated.rs` trips some lints (`unimplemented`,
-  `undocumented_unsafe_blocks`, `unit_bindings`), which is why those are not enabled.
-- Fix the code. If an `#[allow]` is right, scope it narrowly and say why in a comment.
+  `undocumented_unsafe_blocks` and others). They are allowed on that one module, in
+  `ddirc-bridge/src/lib.rs`, so that they stay on for everything written by hand.
+- Fix the code. If an `#[allow]` is right, scope it narrowly and say why in the
+  attribute itself: `#[allow(..., reason = "...")]`. A bare one fails the lint.
 - `cargo clippy --fix` (via `make fix`) handles the mechanical hits; it can change many
   files, so review the diff.
 
@@ -72,13 +74,14 @@ reason; add one only with a real reason.
 **Safety lints.** The clippy list includes a group for what a stranger's input can do
 to the process: `string_slice` (a byte-index slice panics inside a multi-byte
 character), `unwrap_in_result`, `panic_in_result_fn`, `path_buf_push_overwrite` and
-`exit`. Almost every byte this client parses was written by someone else, and here a
-panic ends the task that owns a connection. Where text or bytes from the wire need
-cutting, use `split_once`, `split_at_checked`, `get(..)` or a `let ... else`, and test it
-with multi-byte input (`"\u{e9}"`, `"\u{65e5}"`, an emoji), which is what an ASCII-only
-test never exercises. `unwrap_used`, `indexing_slicing`, `arithmetic_side_effects`,
-`expect_used` and the `cast_*` lints are *not* enabled - hundreds of hits - and their
-counts are in `core/Cargo.toml`; reduce them when you are in the code anyway.
+`exit`, with `unchecked_time_subtraction` beside them. Almost every byte this client
+parses was written by someone else, and here a panic ends the task that owns a
+connection. Where text or bytes from the wire need cutting, use `split_once`,
+`split_at_checked`, `get(..)` or a `let ... else`, and test it with multi-byte input
+(`"\u{e9}"`, `"\u{65e5}"`, an emoji), which is what an ASCII-only test never exercises.
+`unwrap_used`, `indexing_slicing`, `arithmetic_side_effects`, `expect_used` and the
+`cast_*` lints are *not* enabled - hundreds of hits - and their counts are in
+`core/Cargo.toml`; reduce them when you are in the code anyway.
 
 `make lint` ends with `make lint-security`: `cargo deny` for advisories and sources
 against the copy `make deny` last fetched, offline. It skips, saying so, without

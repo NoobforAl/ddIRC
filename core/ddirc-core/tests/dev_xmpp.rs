@@ -34,11 +34,11 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 struct StderrLog;
 
 impl log::Log for StderrLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.target().starts_with("tokio_xmpp")
     }
 
-    fn log(&self, record: &log::Record) {
+    fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
             eprintln!("[{}] {}", record.level(), record.args());
         }

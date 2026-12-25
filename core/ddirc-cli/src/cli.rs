@@ -465,7 +465,8 @@ mod tests {
     /// set and read, and the second finds no password. They take turns.
     fn env_guard() -> std::sync::MutexGuard<'static, ()> {
         static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        ENV.lock().unwrap_or_else(|e| e.into_inner())
+        ENV.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn parse_str(line: &str) -> Result<Parsed, String> {

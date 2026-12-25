@@ -15,6 +15,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
 unused_lifetimes = "warn"
 unused_import_braces = "warn"
 trivial_numeric_casts = "warn"
+# The body of an `unsafe fn` is not a licence: each call in it that can go wrong
+# is written in its own block, with its own reason. Already the rule in the 2024
+# edition.
+unsafe_op_in_unsafe_fn = "warn"
+# `Frame` that is really `Frame<'_>` hides a borrow from whoever reads it.
+elided_lifetimes_in_paths = "warn"
+redundant_lifetimes = "warn"
+non_ascii_idents = "warn"
 
 # `make lint` runs clippy with `-D warnings`, so every "warn" here is a gate.
 #
@@ -24,9 +32,8 @@ trivial_numeric_casts = "warn"
 # either nothing in the tree trips it today, so it is a guard against the next
 # change, or it was a handful of places that were fixed when it was added.
 #
-# `unimplemented` and `undocumented_unsafe_blocks` are left out on purpose:
-# the only code that trips them is flutter_rust_bridge's generated
-# `frb_generated.rs`, which is rewritten by `make codegen`.
+# Generated code is exempted where it is included, not by leaving a lint out for
+# everybody: see `mod frb_generated` in `ddirc-bridge/src/lib.rs`.
 [workspace.lints.clippy]
 # Left behind from debugging.
 dbg_macro = "warn"
@@ -58,6 +65,45 @@ used_underscore_binding = "warn"
 invalid_upcast_comparisons = "warn"
 needless_raw_string_hashes = "warn"
 uninlined_format_args = "warn"
+redundant_closure_for_method_calls = "warn"
+map_unwrap_or = "warn"
+semicolon_if_nothing_returned = "warn"
+ignored_unit_patterns = "warn"
+get_unwrap = "warn"
+# Work done for nothing: a copy of what could have been moved, a value built to
+# be thrown away, a collection filled and never looked at.
+assigning_clones = "warn"
+redundant_clone = "warn"
+or_fun_call = "warn"
+needless_collect = "warn"
+collection_is_never_read = "warn"
+large_types_passed_by_value = "warn"
+rc_buffer = "warn"
+# Signatures that promise something the body does not do.
+unnecessary_wraps = "warn"
+unused_async = "warn"
+option_option = "warn"
+# Logic that is probably a mistake. Nothing trips these today.
+float_cmp = "warn"
+lossy_float_literal = "warn"
+while_float = "warn"
+infinite_loop = "warn"
+maybe_infinite_iter = "warn"
+same_functions_in_if_condition = "warn"
+suspicious_operation_groupings = "warn"
+mismatching_type_param_order = "warn"
+fallible_impl_from = "warn"
+# Locks: a guard living longer than it looks, a write lock only ever read
+# through, a `Mutex` around what an atomic does.
+significant_drop_in_scrutinee = "warn"
+readonly_write_lock = "warn"
+mutex_atomic = "warn"
+mutex_integer = "warn"
+# Every `unsafe` block says why it is sound, and every `#[allow]` says why it is
+# right: `reason = "..."`, where the compiler can see that it is there.
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+unimplemented = "warn"
 # What a stranger's input can do to this process. Almost every byte this client
 # parses was written by someone else - a server, a peer offering a file, a photo
 # being stripped - and in Rust the way that goes wrong is not memory corruption
@@ -80,6 +126,9 @@ panic_in_result_fn = "warn"
 # `PathBuf::push` with an absolute path replaces the whole path: how a filename
 # a stranger chose becomes a file somewhere it was never meant to be.
 path_buf_push_overwrite = "warn"
+# `Instant - Duration` panics when it lands before the clock's own start, which
+# on a machine that has just booted is not long ago.
+unchecked_time_subtraction = "warn"
 # Ends the process without running anything that would flush or clean up.
 exit = "warn"
 

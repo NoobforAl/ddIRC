@@ -804,7 +804,7 @@ mod tests {
 
         let mut last = 0;
         put(client, &slot, &path, body.len() as u64, "image/png", |n| {
-            last = n
+            last = n;
         })
         .await
         .unwrap();

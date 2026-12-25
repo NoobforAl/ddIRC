@@ -405,7 +405,9 @@ Future<bool> revealInFileManager(String path) async {
       case TargetPlatform.linux:
         await Process.run('xdg-open', [File(path).parent.path]);
         return true;
-      default:
+      case TargetPlatform.android:
+      case TargetPlatform.iOS:
+      case TargetPlatform.fuchsia:
         return false;
     }
   } catch (_) {

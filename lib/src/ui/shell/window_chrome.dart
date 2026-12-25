@@ -340,11 +340,7 @@ class _CaptionGlyphPainter extends CustomPainter {
         );
       case _CaptionGlyph.close:
         paint.isAntiAlias = true;
-        canvas.drawLine(
-          const Offset(0, 0),
-          Offset(size.width, size.height),
-          paint,
-        );
+        canvas.drawLine(Offset.zero, Offset(size.width, size.height), paint);
         canvas.drawLine(Offset(size.width, 0), Offset(0, size.height), paint);
     }
   }

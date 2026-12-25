@@ -63,20 +63,24 @@ fn note_alloc(size: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         note_alloc(layout.size());
-        System.alloc(layout)
+        // SAFETY: the caller's own promise, passed on as it came.
+        unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Relaxed);
-        System.dealloc(ptr, layout)
+        // SAFETY: the caller's own promise, passed on as it came.
+        unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         note_alloc(layout.size());
-        System.alloc_zeroed(layout)
+        // SAFETY: the caller's own promise, passed on as it came.
+        unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         LIVE.fetch_sub(layout.size(), Relaxed);
         note_alloc(new_size);
-        System.realloc(ptr, layout, new_size)
+        // SAFETY: the caller's own promise, passed on as it came.
+        unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
 

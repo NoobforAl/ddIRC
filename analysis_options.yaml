@@ -105,8 +105,48 @@ linter:
     - empty_catches
     - avoid_web_libraries_in_flutter
     - avoid_returning_null_for_void
+
+    # Nulls, enums and mutation: where a change somewhere else goes unnoticed.
+    #
+    # `x as T` on a nullable says "wrong type" when it means "was null"; written
+    # `x! as T` the crash names the real cause.
+    - cast_nullable_to_non_nullable
+    # A `default:` over an enum is the analyzer told not to mention the case
+    # that is added next year.
+    - no_default_cases
+    # A parameter written over is two meanings under one name.
+    - parameter_assignments
+    - prefer_final_locals
+    - prefer_final_in_for_each
+    - unnecessary_null_checks
+    - avoid_equals_and_hash_code_on_mutable_classes
+    - avoid_futureor_void
+    - no_self_assignments
+    - tighten_type_of_initializing_formals
+
+    # Things that look like they do something and do not: an `async` with
+    # nothing to await, an `unawaited()` around no Future, an `// ignore:` for a
+    # lint that no longer fires (so a silenced lint cannot outlive its reason).
+    - unnecessary_async
+    - unnecessary_unawaited
+    - unnecessary_ignore
+    - unreachable_from_main
+    - no_literal_bool_comparisons
+    - avoid_bool_literals_in_conditional_expressions
+    - no_runtimeType_toString
+
+    # A missing space between two string literals is a typo on the user's screen.
+    - missing_whitespace_between_adjacent_strings
+    - conditional_uri_does_not_exist
+    - deprecated_consistency
+    - use_named_constants
+    - use_test_throws_matchers
     # Considered and left out, because they are not clean and would be a lint
     # nobody reads: `avoid_catches_without_on_clauses` (101 in lib/),
+    # `noop_primitive_operations` (it flags `.toInt()` on the bridge's 64-bit
+    # integers, which is only a no-op where that type happens to be `int`),
+    # `unsafe_variance` (it objects to an `onChanged` field, which is how every
+    # Flutter control is written),
     # `discarded_futures` (35 in lib/; `unawaited_futures` above is the half of
     # it that matters) and `avoid_slow_async_io` (5, and a speed rule).
 

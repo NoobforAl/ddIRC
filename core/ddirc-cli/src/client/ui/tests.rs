@@ -20,7 +20,7 @@ fn text_line(who: &str, text: &str) -> Line {
     }
 }
 
-fn row_text(row: &Row) -> String {
+fn row_text(row: &Row<'_>) -> String {
     row.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 

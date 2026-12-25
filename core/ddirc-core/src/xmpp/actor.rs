@@ -355,8 +355,7 @@ async fn keep_trying(
             let delay = shared
                 .backoff
                 .lock()
-                .map(|mut backoff| backoff.next_delay())
-                .unwrap_or(Duration::from_secs(30));
+                .map_or(Duration::from_secs(30), |mut backoff| backoff.next_delay());
             let _ = reports.send(Report::Failed {
                 diagnosis: Diagnosis {
                     message: "The server dropped the connection straight after \
@@ -430,8 +429,7 @@ async fn keep_trying(
         let delay = shared
             .backoff
             .lock()
-            .map(|mut backoff| backoff.next_delay())
-            .unwrap_or(Duration::from_secs(30));
+            .map_or(Duration::from_secs(30), |mut backoff| backoff.next_delay());
         let _ = reports.send(Report::Failed {
             diagnosis,
             retry: Some((delay, attempt + 1)),
@@ -758,8 +756,7 @@ impl Actor {
         };
         let name = std::path::Path::new(path)
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_owned());
+            .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
         let (ticket, fx) = session.begin_upload(target, &name, metadata.len());
         if let Some(ticket) = ticket {
             uploads
@@ -853,7 +850,7 @@ mod tests {
         assert!(flapped(Some(up), up + Duration::from_secs(5)));
         assert!(flapped(
             Some(up),
-            up + STABLE_AFTER - Duration::from_millis(1)
+            up + STABLE_AFTER.saturating_sub(Duration::from_millis(1))
         ));
     }
 

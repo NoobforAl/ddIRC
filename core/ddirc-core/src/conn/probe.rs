@@ -146,7 +146,10 @@ async fn attempt(config: &ServerConfig) -> Result<ProbeReport, String> {
                         .first()
                         .cloned()
                         .unwrap_or_else(|| config.nickname.clone()),
-                    server: message.prefix.as_ref().map(|p| p.to_string()),
+                    server: message
+                        .prefix
+                        .as_ref()
+                        .map(std::string::ToString::to_string),
                     auth,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                 });

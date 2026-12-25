@@ -1492,7 +1492,7 @@ void main() {
       },
     );
 
-    test('nothing is created until something is saved', () async {
+    test('nothing is created until something is saved', () {
       expect(
         Directory('${downloads.path}${Platform.pathSeparator}ddIRC')
             .existsSync(),

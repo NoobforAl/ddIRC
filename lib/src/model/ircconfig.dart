@@ -155,7 +155,7 @@ List<ImportedNetwork> parseIrcConfig(String source) {
   final imported = <ImportedNetwork>[];
   for (final entry in networks) {
     if (entry is! YamlMap) continue;
-    final map = _plain(entry, budget, 0) as Map<String, Object?>;
+    final map = _plain(entry, budget, 0)! as Map<String, Object?>;
     final profile = Profile.fromJson({...map, 'id': ProfileStore.newId()});
     if (profile == null) continue;
     imported.add(

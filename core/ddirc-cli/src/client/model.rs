@@ -338,7 +338,7 @@ impl App {
             }
 
             IrcEvent::Registered { nick, network, .. } => {
-                self.nick = nick.clone();
+                self.nick.clone_from(&nick);
                 if network.is_some() {
                     self.network = network;
                 }
@@ -412,7 +412,7 @@ impl App {
                 is_self,
             } => {
                 if is_self {
-                    self.nick = new.clone();
+                    self.nick.clone_from(&new);
                 }
                 self.line_in(
                     &channel,
@@ -681,7 +681,7 @@ impl App {
                 KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
                 KeyCode::PageUp => *selected = selected.saturating_sub(PAGE),
                 KeyCode::PageDown => {
-                    *selected = (*selected + PAGE).min(items.len().saturating_sub(1))
+                    *selected = (*selected + PAGE).min(items.len().saturating_sub(1));
                 }
                 KeyCode::Home => *selected = 0,
                 KeyCode::End => *selected = items.len().saturating_sub(1),

@@ -254,7 +254,7 @@ impl MessageIndex {
     pub fn rename_author(&mut self, conversation: &str, old: &str, new: &str) {
         for entry in self.slots.iter_mut().flatten() {
             if entry.conversation == conversation && entry.author == old {
-                entry.author = new.to_owned();
+                new.clone_into(&mut entry.author);
             }
         }
     }

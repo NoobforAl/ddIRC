@@ -61,7 +61,9 @@ fn with_connection<T>(
     id: u64,
     f: impl FnOnce(&mut Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut guard = connections().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = connections()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let connection = guard.get_mut(&id).ok_or("no such connection")?;
     f(connection)
 }
@@ -133,7 +135,7 @@ fn android_dev_ca() -> Option<String> {
 /// test that trusted a different set of roots from the connection it is
 /// standing in for would be answering a question nobody asked.
 fn prepare(config: ServerConfig) -> ddirc_core::api::types::ServerConfig {
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "only a debug build changes it")]
     let mut config: ddirc_core::api::types::ServerConfig = config.into();
     #[cfg(debug_assertions)]
     {
@@ -189,7 +191,7 @@ pub fn connect(config: ServerConfig) -> Result<u64, String> {
 /// Shared by [`connect_xmpp`] and [`test_connection_xmpp`], for the reason
 /// [`prepare`] is shared on the IRC side.
 fn prepare_xmpp(config: XmppConfig) -> ddirc_core::xmpp::config::XmppConfig {
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "only a debug build changes it")]
     let mut config: ddirc_core::xmpp::config::XmppConfig = config.into();
     // The same debug-only extra root as for IRC, for the same reason: a dev
     // server's certificate genuinely verifies rather than verification being
@@ -246,7 +248,7 @@ fn register(handle: ConnectionHandle, events: mpsc::Receiver<CoreEvent>) -> u64 
 
     connections()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(
             id,
             Connection {
@@ -473,7 +475,7 @@ pub fn reconnect(id: u64) -> Result<(), String> {
 pub fn disconnect(id: u64, reason: Option<String>) -> Result<(), String> {
     let connection = connections()
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&id);
 
     let Some(connection) = connection else {

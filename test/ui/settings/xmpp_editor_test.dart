@@ -55,7 +55,7 @@ void main() {
         case 'read':
           return keychain[key];
         case 'write':
-          keychain[key!] = args['value'] as String;
+          keychain[key!] = args['value']! as String;
           return null;
         case 'delete':
           keychain.remove(key);

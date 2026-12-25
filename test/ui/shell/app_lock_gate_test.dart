@@ -22,7 +22,7 @@ import 'package:ddirc/src/ui/shell/app_lock_gate.dart';
 const _child = 'the workspace';
 const _locked = 'ddIRC is locked';
 
-Future<AppLockSettings> _settings({required bool enabled}) async {
+Future<AppLockSettings> _settings({required bool enabled}) {
   SharedPreferences.setMockInitialValues({'app_lock.enabled': enabled});
   return AppLockSettings.load();
 }

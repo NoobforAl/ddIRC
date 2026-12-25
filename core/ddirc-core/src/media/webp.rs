@@ -63,7 +63,7 @@ pub(super) fn strip(bytes: &[u8]) -> Result<Stripped, StripError> {
         };
 
         if let Some(what) = describe(&kind) {
-            removed.push(Removed { what, bytes: total })
+            removed.push(Removed { what, bytes: total });
         } else {
             let start = payload.len();
             payload.extend_from_slice(chunk);

@@ -59,7 +59,9 @@ fn running() -> &'static Mutex<Option<Running>> {
 /// happens to run — and an anchor handed to whatever answers on `127.0.0.1`
 /// would be a wider grant than the one being made here.
 pub(crate) fn anchor_for(host: &str, port: u16) -> Option<String> {
-    let guard = running().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = running()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let running = guard.as_ref()?;
     // `[::1]` as well as `::1`, because that is how an IPv6 literal is written
     // beside a port and so is how someone types one. The Dart side already
@@ -81,7 +83,9 @@ pub(crate) fn anchor_for(host: &str, port: u16) -> Option<String> {
 /// anchor cannot be re-issued under it without every saved profile pointed at
 /// the server breaking.
 pub fn local_server_start(data_dir: String) -> Result<LocalServerInfo, String> {
-    let mut guard = running().lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = running()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(already) = guard.as_ref() {
         return Ok(LocalServerInfo {
             port: already.server.port(),
@@ -117,7 +121,10 @@ pub fn local_server_start(data_dir: String) -> Result<LocalServerInfo, String> {
 /// Anyone connected is disconnected, which is the honest reading of switching
 /// off a server: there is nothing left to be connected to.
 pub fn local_server_stop() {
-    let taken = running().lock().unwrap_or_else(|e| e.into_inner()).take();
+    let taken = running()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(running) = taken {
         runtime().block_on(running.server.stop());
     }
@@ -128,7 +135,9 @@ pub fn local_server_stop() {
 /// For a screen coming back rather than one that just pressed the switch — the
 /// answer has to survive the widget being rebuilt.
 pub fn local_server_info() -> Option<LocalServerInfo> {
-    let guard = running().lock().unwrap_or_else(|e| e.into_inner());
+    let guard = running()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.as_ref().map(|r| LocalServerInfo {
         port: r.server.port(),
         server_name: r.server_name.clone(),

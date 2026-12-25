@@ -257,8 +257,7 @@ async fn the_client_registers_through_the_bundled_tor() {
         let (name, count) = rosters
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(channel))
-            .map(|(name, count)| (name.as_str(), *count))
-            .unwrap_or((channel, 0));
+            .map_or((channel, 0), |(name, count)| (name.as_str(), *count));
         println!("{name}: {count} people");
         // A public channel this size is never down to one person, and one
         // person is exactly what a roster read too early reports.

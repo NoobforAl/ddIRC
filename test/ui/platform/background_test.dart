@@ -129,7 +129,7 @@ void main() {
       expect(desktop, contains('tray'));
     });
 
-    test('Android says a swipe is not the way out, and what is', () async {
+    test('Android says a swipe is not the way out, and what is', () {
       // The service survives a swipe from Recents, which is the opposite of
       // what a swipe usually does — so the switch says so rather than let it
       // be discovered, and names the thing that does end it in the same

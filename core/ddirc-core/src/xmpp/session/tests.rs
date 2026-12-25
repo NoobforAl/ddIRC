@@ -1473,12 +1473,12 @@ fn rejoining_a_room_asks_the_archive_for_what_came_after_the_last_message() {
         .expect("a bounded request");
     assert_eq!(
         set.get_child("after", "http://jabber.org/protocol/rsm")
-            .map(|a| a.text()),
+            .map(tokio_xmpp::minidom::Element::text),
         Some("S1".to_owned())
     );
     assert_eq!(
         set.get_child("max", "http://jabber.org/protocol/rsm")
-            .map(|m| m.text()),
+            .map(tokio_xmpp::minidom::Element::text),
         Some("100".to_owned()),
         "a page, not the whole archive"
     );
@@ -1607,7 +1607,7 @@ fn the_next_catch_up_starts_after_what_the_last_one_brought() {
     let after = query
         .get_child("set", "http://jabber.org/protocol/rsm")
         .and_then(|set| set.get_child("after", "http://jabber.org/protocol/rsm"))
-        .map(|a| a.text());
+        .map(tokio_xmpp::minidom::Element::text);
     assert_eq!(after, Some("S3".to_owned()));
 }
 
@@ -1629,7 +1629,7 @@ fn an_unfinished_page_asks_for_the_next_and_a_finished_one_stops() {
     let after = body
         .get_child("set", "http://jabber.org/protocol/rsm")
         .and_then(|set| set.get_child("after", "http://jabber.org/protocol/rsm"))
-        .map(|a| a.text());
+        .map(tokio_xmpp::minidom::Element::text);
     assert_eq!(after, Some("S2".to_owned()));
 
     let fx = feed(&mut s, &fin(&next, MUC, true, "S2"));
@@ -1859,7 +1859,7 @@ fn an_archive_id_is_bounded_as_a_live_one_is() {
     let after = body
         .get_child("set", "http://jabber.org/protocol/rsm")
         .and_then(|set| set.get_child("after", "http://jabber.org/protocol/rsm"))
-        .map(|a| a.text())
+        .map(tokio_xmpp::minidom::Element::text)
         .unwrap();
     assert!(after.chars().count() <= 200);
 }

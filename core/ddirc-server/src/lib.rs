@@ -136,7 +136,7 @@ impl LocalServer {
                 port: config.port,
                 source,
             })?;
-        let port = v4.local_addr().map(|a| a.port()).unwrap_or(config.port);
+        let port = v4.local_addr().map_or(config.port, |a| a.port());
 
         // The same port on IPv6, so that `localhost` works whichever way it
         // resolves. Not fatal if it fails: a machine with IPv6 turned off is

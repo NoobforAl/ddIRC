@@ -107,7 +107,10 @@ Future<void> openSystemNotificationSettings() async {
       await openAndroidNotificationSettings();
     case TargetPlatform.windows:
       await openWindowsNotificationSettings();
-    default:
+    case TargetPlatform.iOS:
+    case TargetPlatform.linux:
+    case TargetPlatform.macOS:
+    case TargetPlatform.fuchsia:
       break;
   }
 }

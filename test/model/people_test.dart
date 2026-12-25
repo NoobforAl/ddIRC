@@ -51,7 +51,7 @@ rust.MemberView _member(String nick) => rust.MemberView(
   sortKey: 'ffff${nick.toLowerCase()}',
 );
 
-Future<AppSettings> _settings() async {
+Future<AppSettings> _settings() {
   SharedPreferences.setMockInitialValues({});
   return AppSettings.load();
 }
