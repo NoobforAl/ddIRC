@@ -252,7 +252,8 @@ its own route starts unticked, because choosing to add a server is not choosing
 to send your connection through somebody else's proxy.
 
 **Add a network**, beside Browse, opens a menu rather than a form directly:
-*by hand*, *by QR code*, or *by `.irc` file*. These three used to be three
+*by hand*, *by QR code*, or *by `.irc` file*. Scanning is left out on Windows and
+Linux, where the camera plugin does not work. These three used to be three
 buttons standing side by side — the rail was five icons deep before Browse
 and App settings even got a look, and the empty screen carried a button for
 each — and folding them behind one is what kept the rail a rail rather than a
