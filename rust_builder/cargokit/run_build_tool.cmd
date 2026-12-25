@@ -89,3 +89,10 @@ If %ERRORLEVEL% equ 253 (
     "%DART%" compile kernel bin/build_tool_runner.dart
     "%DART%" "%PRECOMPILED%" %*
 )
+
+REM ddIRC: pass the tool's failure on. This script is also the linker rustc calls,
+REM and without this line a failed link was reported as a success. Rust 1.101
+REM passes clang a flag NDK 28 does not know and retries without it - but only if
+REM it is told that the first try failed. It was not, so the APK was built, with no
+REM error, without libddirc_bridge.so in it.
+exit /b %ERRORLEVEL%
