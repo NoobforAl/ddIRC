@@ -324,6 +324,18 @@ pub fn part(id: u64, channel: String, reason: Option<String>) -> Result<(), Stri
     send(id, ClientCommand::Part { channel, reason })
 }
 
+/// Remove someone from a channel. Whether we may is the server's decision.
+pub fn kick(id: u64, channel: String, nick: String, reason: Option<String>) -> Result<(), String> {
+    send(
+        id,
+        ClientCommand::Kick {
+            channel,
+            nick,
+            reason,
+        },
+    )
+}
+
 pub fn send_message(id: u64, target: String, text: String) -> Result<(), String> {
     send(id, ClientCommand::SendMessage { target, text })
 }

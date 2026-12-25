@@ -322,6 +322,12 @@ sealed class IrcEvent with _$IrcEvent {
     required bool isSelf,
     String? reason,
   }) = IrcEvent_Parted;
+
+  /// Somebody asks us into a channel.
+  const factory IrcEvent.invited({
+    required String channel,
+    required String by,
+  }) = IrcEvent_Invited;
   const factory IrcEvent.quit({
     required String channel,
     required String nick,

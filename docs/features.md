@@ -37,6 +37,17 @@ countdown that never ends while the actual reason sits unread.
 **A reconnect goes back to where you were**: to the channels you had joined, with
 their keys, and not to the ones you had left or been kicked from.
 
+**Your nickname comes back.** If it was taken when you connected - usually by your
+own last connection, which the server had not given up on - it is asked for again,
+once, when whoever holds it leaves or renames in a channel you share. Not after
+you have picked another yourself.
+
+**Getting into channels, and putting people out.** `/join #channel password` for
+one that has a password. *Browse channels* joins any name you type, listed or not.
+An invitation appears above the message box with a **Join** button and is never
+followed by itself; people you have blocked cannot send one. `/kick nick reason`
+asks the server to remove somebody.
+
 **Nothing you type is lost to a dropped connection.** A message written while an
 IRC network is offline is refused with a reason and put back in the box. Lines
 still waiting to go out when a connection drops are counted and reported.

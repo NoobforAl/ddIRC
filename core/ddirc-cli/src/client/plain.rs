@@ -196,6 +196,9 @@ fn render(event: &IrcEvent) {
         } => {
             say!("-- {nick} left {channel}{} --", suffix(reason.as_deref()));
         }
+        IrcEvent::Invited { channel, by } => {
+            say!("-- {by} invites you to {channel}: /join {channel} --");
+        }
         IrcEvent::Quit {
             channel,
             nick,

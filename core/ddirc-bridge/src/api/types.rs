@@ -295,6 +295,11 @@ pub enum IrcEvent {
         is_self: bool,
         reason: Option<String>,
     },
+    /// Somebody asks us into a channel.
+    Invited {
+        channel: String,
+        by: String,
+    },
     Quit {
         channel: String,
         nick: String,
@@ -762,6 +767,7 @@ impl From<events::IrcEvent> for IrcEvent {
                 is_self,
                 reason,
             },
+            events::IrcEvent::Invited { channel, by } => Self::Invited { channel, by },
             events::IrcEvent::Quit {
                 channel,
                 nick,

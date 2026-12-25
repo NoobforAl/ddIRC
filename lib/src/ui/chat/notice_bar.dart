@@ -94,6 +94,18 @@ class NoticeBar extends StatelessWidget {
               ),
             ),
           ),
+          if (notice.action case (final label, final run)?)
+            TextButton(
+              onPressed: () {
+                onDismiss();
+                run();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: t.accent,
+                visualDensity: VisualDensity.compact,
+              ),
+              child: Text(label),
+            ),
           const SizedBox(width: 4),
           IconButton(
             onPressed: onDismiss,

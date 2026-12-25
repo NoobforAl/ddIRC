@@ -62,6 +62,10 @@ pub enum IrcEvent {
         reason: Option<String>,
     },
 
+    /// Somebody asks us into a channel. Only passed on: going is for the user
+    /// to decide.
+    Invited { channel: String, by: String },
+
     /// Someone changed nick. Emitted once per shared channel.
     NickChanged {
         channel: String,
@@ -281,6 +285,8 @@ impl IrcEvent {
             Self::MessageEdited { target, .. } | Self::MessageRetracted { target, .. } => {
                 Some(target.name())
             }
+            // To a channel we are not in, so there is no conversation yet.
+            Self::Invited { .. } => None,
             // Belongs to the network, not to any one conversation: it is a
             // list of rooms the user is precisely not in.
             Self::ChannelList { .. } => None,

@@ -434,6 +434,10 @@ struct Actor {
     keys: HashMap<String, Zeroizing<String>>,
     /// How many of the alternative nicks this connection has been through.
     nicks_tried: usize,
+    /// Whether the nick we asked for was taken and is still wanted. Often it is
+    /// our own previous connection holding it, which the server has yet to
+    /// notice is gone. Over once we have it, or once the user picks another.
+    regain: bool,
     /// When this connection was welcomed.
     welcomed: Option<Instant>,
     /// Something about who is where was discarded because the UI was behind, so
@@ -623,6 +627,7 @@ impl Actor {
             wanted,
             keys: HashMap::new(),
             nicks_tried: 0,
+            regain: false,
             welcomed: None,
             rosters_stale: false,
             transfers: Transfers::default(),
@@ -1257,7 +1262,10 @@ impl Actor {
                     outgoing.push_back(Message::from(Irc::WHOIS(None, nick)));
                 }
             }
-            ClientCommand::SetNick(nick) => outgoing.push_back(Message::from(Irc::NICK(nick))),
+            ClientCommand::SetNick(nick) => {
+                self.regain = false;
+                outgoing.push_back(Message::from(Irc::NICK(nick)));
+            }
             ClientCommand::SetTopic { channel, topic } => {
                 // A topic is one protocol line, so newlines are collapsed
                 // rather than split the way a message would be — sending the
@@ -1409,6 +1417,19 @@ impl Actor {
         outgoing: &mut VecDeque<Message>,
     ) {
         let source = message.source_nickname().map(str::to_owned);
+
+        if self.regain && matches!(message.command, Irc::QUIT(..) | Irc::NICK(..)) {
+            let wanted = &self.config.nickname;
+            if source
+                .as_ref()
+                .is_some_and(|nick| nick.eq_ignore_ascii_case(wanted))
+            {
+                // Asked for once. Somebody else may be quicker, and trying again
+                // and again would be a fight over it.
+                self.regain = false;
+                outgoing.push_back(Message::from(Irc::NICK(wanted.clone())));
+            }
+        }
 
         match &message.command {
             Irc::Response(Response::RPL_WELCOME, args) => {
@@ -1648,6 +1669,22 @@ impl Actor {
                     self.emit_member_changed(&channel, &filed_as, &filed_as);
                 }
             }
+            // Also sent about other people, by a server with `invite-notify`,
+            // which is not ours to act on.
+            Irc::INVITE(whom, channel) => {
+                let Some(by) = source else { return };
+                let sound = is_channel_name(channel)
+                    && channel.chars().count() <= MAX_INVITE_NAME
+                    && !channel
+                        .chars()
+                        .any(|c| c.is_control() || c.is_whitespace() || c == ',');
+                if sound && self.session.is_self(whom) {
+                    self.emit(IrcEvent::Invited {
+                        channel: channel.clone(),
+                        by,
+                    });
+                }
+            }
             Irc::NICK(new) => {
                 let Some(old) = source else { return };
                 let is_self = self.session.is_self(&old);
@@ -1722,6 +1759,12 @@ impl Actor {
     /// Finish registration: authenticate via NickServ if SASL did not, then
     /// join the configured channels.
     fn on_registered(&mut self, auth: &AuthOutcome, outgoing: &mut VecDeque<Message>) {
+        self.regain = self.nicks_tried > 0
+            && !self
+                .session
+                .nick()
+                .eq_ignore_ascii_case(&self.config.nickname);
+
         if matches!(auth, AuthOutcome::NickServFallback { .. }) {
             if let Some(password) = &self.config.nickserv_password {
                 // Sent as a normal message so it is rate limited like any other.
@@ -2781,6 +2824,10 @@ pub(crate) fn alternative_nick(config: &ServerConfig, tried: usize) -> Option<St
     config.alt_nicks.get(tried).cloned()
 }
 
+/// The longest channel name an invitation may carry. Servers allow 50 or 64;
+/// this only stops one that would fill the screen.
+const MAX_INVITE_NAME: usize = 200;
+
 fn is_channel_name(name: &str) -> bool {
     name.starts_with(['#', '&', '+', '!'])
 }
@@ -3557,6 +3604,64 @@ mod tests {
             )),
             "{events:?}"
         );
+    }
+
+    #[test]
+    fn an_invitation_is_passed_on_and_not_followed() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        feed(&mut actor, &mut outgoing, ":alice!u@h INVITE ddirc #secret");
+        assert!(matches!(
+            drain(&mut rx).as_slice(),
+            [IrcEvent::Invited { channel, by }] if channel == "#secret" && by == "alice"
+        ));
+        assert!(outgoing.is_empty());
+
+        // About somebody else, not a channel, and two channels in one.
+        for line in [
+            ":alice!u@h INVITE bob #secret",
+            ":alice!u@h INVITE ddirc bob",
+            ":alice!u@h INVITE ddirc #a,#b",
+        ] {
+            feed(&mut actor, &mut outgoing, line);
+            assert!(drain(&mut rx).is_empty(), "{line}");
+        }
+    }
+
+    fn asked_for_nicks(outgoing: &mut VecDeque<Message>) -> Vec<String> {
+        outgoing
+            .drain(..)
+            .filter_map(|m| match m.command {
+                Irc::NICK(nick) => Some(nick),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_nick_we_wanted_is_taken_back_when_it_is_free() {
+        for freed in [":DDirc!u@h QUIT :Ping timeout", ":ddirc!u@h NICK other"] {
+            let (mut actor, _rx, mut outgoing) = actor(&[]);
+            actor.nicks_tried = 1;
+            feed(&mut actor, &mut outgoing, ":srv 001 ddirc_ :Welcome");
+            feed(&mut actor, &mut outgoing, ":alice!u@h QUIT :bye");
+            assert!(asked_for_nicks(&mut outgoing).is_empty());
+            feed(&mut actor, &mut outgoing, freed);
+            assert_eq!(asked_for_nicks(&mut outgoing), ["ddirc"], "{freed}");
+            // Once.
+            feed(&mut actor, &mut outgoing, freed);
+            assert!(asked_for_nicks(&mut outgoing).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_nick_chosen_since_is_kept() {
+        let (mut actor, _rx, mut outgoing) = actor(&[]);
+        actor.nicks_tried = 1;
+        feed(&mut actor, &mut outgoing, ":srv 001 ddirc_ :Welcome");
+        actor.queue(&mut outgoing, ClientCommand::SetNick("newname".to_owned()));
+        outgoing.clear();
+        feed(&mut actor, &mut outgoing, ":ddirc!u@h QUIT :bye");
+        assert!(asked_for_nicks(&mut outgoing).is_empty());
     }
 
     #[test]

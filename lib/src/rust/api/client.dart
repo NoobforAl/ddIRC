@@ -83,6 +83,19 @@ Future<void> part_({
   reason: reason,
 );
 
+/// Remove someone from a channel. Whether we may is the server's decision.
+Future<void> kick({
+  required BigInt id,
+  required String channel,
+  required String nick,
+  String? reason,
+}) => RustLib.instance.api.crateApiClientKick(
+  id: id,
+  channel: channel,
+  nick: nick,
+  reason: reason,
+);
+
 Future<void> sendMessage({
   required BigInt id,
   required String target,

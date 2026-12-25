@@ -391,6 +391,12 @@ impl App {
                     );
                 }
             }
+            IrcEvent::Invited { channel, by } => {
+                self.buffers[0].push(Line::system(
+                    LineKind::Info,
+                    format!("{by} invites you to {channel}: /join {channel}"),
+                ));
+            }
             IrcEvent::Quit {
                 channel,
                 nick,

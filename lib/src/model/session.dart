@@ -321,12 +321,13 @@ class Conversation {
 /// as unknown — which is exactly what a hand-maintained second list would
 /// drift into.
 enum SlashCommand {
-  join('join', '<#channel>', 'Join a channel'),
+  join('join', '<#channel> [password]', 'Join a channel'),
   msg('msg', '<nick> <message>', 'Send someone a private message'),
   query('query', '<nick>', 'Open a conversation with someone, saying nothing'),
   me('me', '<action>', 'Say what you are doing, in the third person'),
   nick('nick', '<nickname>', 'Change your nickname'),
   topic('topic', '<text>', 'Set the topic of this channel'),
+  kick('kick', '<nick> [reason]', 'Remove someone from this channel'),
   part('part', '[reason]', 'Leave this channel');
 
   const SlashCommand(this.name, this.usage, this.description);
@@ -1483,6 +1484,19 @@ class SessionModel extends ChangeNotifier {
           );
         }
 
+      case IrcEvent_Invited(:final channel, :final by):
+        // Anybody can send one, as they can a first message, so the same
+        // people are not heard.
+        if (settings.isBlocked(profileId, by)) return;
+        final asked = '$by invites you to $channel';
+        _logConnection(asked);
+        raiseNotice(
+          Notice.info(
+            asked,
+            action: ('Join', () => unawaited(joinChannel(channel))),
+          ),
+        );
+
       case IrcEvent_Quit(:final channel, :final nick, :final reason):
         _addLine(
           channel,
@@ -2138,7 +2152,13 @@ class SessionModel extends ChangeNotifier {
       switch (command) {
         case SlashCommand.join:
           if (argument.isEmpty) return usage();
-          await joinChannel(argument);
+          // A second word is the channel's password. No channel has a space in
+          // its name.
+          final words = argument.split(RegExp(r'\s+'));
+          await joinChannel(
+            words.first,
+            key: words.length > 1 ? words[1] : null,
+          );
         case SlashCommand.part:
           final target = active;
           if (target == null) return 'not in a channel';
@@ -2167,6 +2187,19 @@ class SessionModel extends ChangeNotifier {
             id: connectionId,
             channel: target.name,
             topic: argument,
+          );
+        case SlashCommand.kick:
+          if (argument.isEmpty) return usage();
+          final target = active;
+          if (target == null || !target.isChannel) {
+            return 'not in a channel';
+          }
+          final gap = argument.indexOf(' ');
+          await core.kick(
+            id: connectionId,
+            channel: target.name,
+            nick: gap == -1 ? argument : argument.substring(0, gap),
+            reason: gap == -1 ? null : argument.substring(gap + 1).trim(),
           );
         case SlashCommand.msg:
           final gap = argument.indexOf(' ');
