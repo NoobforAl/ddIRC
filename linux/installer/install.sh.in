@@ -151,6 +151,11 @@ fi
   echo '#!/bin/sh'
   echo "# Removes ddIRC from $PREFIX. Settings and saved networks are kept."
   echo 'set -eu'
+  # Before anything is removed: asked for --help, this used to uninstall.
+  echo 'if [ $# -gt 0 ]; then'
+  echo '  echo "Usage: ddirc-uninstall    removes ddIRC. Settings and saved networks are kept."'
+  echo '  case "$1" in -h|--help) exit 0 ;; *) exit 2 ;; esac'
+  echo 'fi'
   echo "PREFIX='$PREFIX'"
   echo "APP_DIR='$APP_DIR'"
   echo "BIN_DIR='$BIN_DIR'"
