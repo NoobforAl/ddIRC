@@ -61,7 +61,8 @@ class TorSettings extends ChangeNotifier {
   final SharedPreferences? _prefs;
 
   bool _enabled = false;
-  int? _port;
+  core.TorEndpoint? _endpoint;
+  bool _usable = false;
   TorProgress _progress = TorProgress.off;
   String? _failure;
   StreamSubscription<core.TorStatus>? _following;
@@ -106,10 +107,22 @@ class TorSettings extends ChangeNotifier {
   bool get enabled => _enabled;
 
   /// The loopback port Tor is answering SOCKS5 on, or null if it is not up.
-  int? get port => _port;
+  int? get port => _endpoint?.port;
+
+  /// The same port with the username and password it asks for, which are made up
+  /// at each start. Never shown and never stored.
+  core.TorEndpoint? get endpoint => _endpoint;
+
+  /// Whether Tor has been able to carry connections since it was started.
+  ///
+  /// Once true it stays true until Tor stops, unlike [progress], which goes back
+  /// to "waiting" when the device loses its network or the directory is being
+  /// renewed. Connections already up may well survive that, and closing them
+  /// because of it would turn every tunnel into a reconnect.
+  bool get usable => _usable && running;
 
   /// Running, whatever state the bootstrap is in.
-  bool get running => _port != null;
+  bool get running => _endpoint != null;
 
   TorProgress get progress => _offline && running
       ? TorProgress(
@@ -184,9 +197,9 @@ class TorSettings extends ChangeNotifier {
       // handful of relays this machine enters the network through, which is
       // exactly the thing worth keeping to itself.
       final base = await getApplicationSupportDirectory();
-      _port = await core.torStart(dataDir: base.path);
+      _endpoint = await core.torStart(dataDir: base.path);
     } catch (e) {
-      _port = null;
+      _endpoint = null;
       _failure = '$e';
       _progress = TorProgress.off;
       // Left switched on rather than silently flipped off: the user asked for
@@ -199,6 +212,7 @@ class TorSettings extends ChangeNotifier {
     _watchNetwork();
     await _following?.cancel();
     _following = core.torStatusStream().listen((status) {
+      if (status.ready) _usable = true;
       _progress = TorProgress(
         ready: status.ready,
         progress: status.progress,
@@ -218,7 +232,24 @@ class TorSettings extends ChangeNotifier {
 
   /// As though Tor had bound [port], without the native core behind it.
   @visibleForTesting
-  void runningForTesting(int port) => _port = port;
+  void runningForTesting(int port, {bool ready = false}) {
+    _endpoint = core.TorEndpoint(
+      port: port,
+      username: 'ddirc',
+      password: 'pw-$port',
+    );
+    _usable = ready;
+    notifyListeners();
+  }
+
+  /// As though Tor had stopped, or as though starting it had failed.
+  @visibleForTesting
+  void stoppedForTesting({String? failure}) {
+    _endpoint = null;
+    _usable = false;
+    _failure = failure;
+    notifyListeners();
+  }
 
   /// Look once, now. The timer calls this; so can a test.
   @visibleForTesting
@@ -235,7 +266,8 @@ class TorSettings extends ChangeNotifier {
     _offline = false;
     await _following?.cancel();
     _following = null;
-    _port = null;
+    _endpoint = null;
+    _usable = false;
     _progress = TorProgress.off;
     notifyListeners();
     try {

@@ -264,9 +264,11 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
     AppSettings settings,
   ) {
     final route = switch (proxies.route) {
-      ProxyRoute.builtIn =>
-        proxies.waiting ? 'Built-in Tor (starting)' : 'Built-in Tor',
-      ProxyRoute.manual => proxies.endpoint?.label ?? 'Own proxy',
+      ProxyRoute.builtIn when proxies.torFailed => 'Built-in Tor (not running)',
+      ProxyRoute.builtIn when proxies.waiting || proxies.torStarting =>
+        'Built-in Tor (starting)',
+      ProxyRoute.builtIn => 'Built-in Tor',
+      ProxyRoute.manual => proxies.endpoint?.label ?? 'Own proxy (no address)',
       ProxyRoute.off => 'Direct',
     };
     return [

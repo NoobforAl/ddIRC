@@ -144,6 +144,13 @@ Three things are true of the connection either way:
   fails. Quietly dialling direct instead would defeat the one thing a proxy is
   for, at exactly the moment it mattered most.
 
+The setting applies to networks that are already connected, not only to the next
+one. Switch the built-in Tor on and every network reconnects through it, waiting
+while Tor starts. Switch it off and they close and stay closed: turning Tor off
+does not say that a network may now see your address, so each waits until you
+press *Retry now*. The conversation on screen is kept through all of it. The
+same holds for a proxy of your own that you stop using.
+
 ### Onion addresses
 
 A `.onion` address works through the same setting, and needs no special mode:

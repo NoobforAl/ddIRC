@@ -154,8 +154,8 @@ async fn the_client_registers_through_the_bundled_tor() {
         proxy: Some(ProxyConfig {
             host: "127.0.0.1".to_owned(),
             port: tor.port(),
-            username: None,
-            password: None,
+            username: Some(tor.credentials().username.clone()),
+            password: Some(tor.credentials().password.clone().into()),
         }),
         ..Default::default()
     };

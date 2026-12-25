@@ -248,6 +248,7 @@ mod tests {
             server_password: None,
             extra_root_cert: None,
             proxy: None,
+            file_proxy: None,
         }
     }
 }

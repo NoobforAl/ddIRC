@@ -581,6 +581,11 @@ the connection that negotiated it:
 | **Accepting** a reverse offer | **refused** — not built | **refused** — listening means disclosing where you are |
 | **Sending** | listen, and offer your address | **refused** — see below |
 
+A server on this machine is itself reached without a proxy, but an offer that
+arrives through it from somewhere else follows the right-hand column when a proxy
+is in force: what runs here may be a bouncer. Changing the proxy or switching Tor
+on or off stops the transfers that are running.
+
 Sending from behind a proxy wants a reverse offer of our own, where they listen
 and we dial out, and that half is not built. It is refused rather than falling
 back to a direct offer, because a fallback is exactly the thing the rule exists

@@ -46,38 +46,59 @@ impl From<ddirc_tor::TorStatus> for TorStatus {
     }
 }
 
+/// Where the bundled Tor answers SOCKS5, and what it asks for.
+///
+/// The username and password are made up at each start and are not for keeping:
+/// they stop other programs on this device from using the port, and stop
+/// meaning anything when Tor stops.
+pub struct TorEndpoint {
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+}
+
+impl From<&TorService> for TorEndpoint {
+    fn from(service: &TorService) -> Self {
+        TorEndpoint {
+            port: service.port(),
+            username: service.credentials().username.clone(),
+            password: service.credentials().password.clone(),
+        }
+    }
+}
+
 fn service() -> &'static Mutex<Option<TorService>> {
     static SERVICE: OnceLock<Mutex<Option<TorService>>> = OnceLock::new();
     SERVICE.get_or_init(|| Mutex::new(None))
 }
 
-/// Start the bundled Tor and return the loopback port it answers SOCKS5 on.
+/// Start the bundled Tor and return where it answers SOCKS5.
 ///
 /// Returns as soon as there is a port, which is well before Tor can carry
 /// anything: bootstrapping needs a directory consensus off the network, and
 /// how long that takes depends on the network. Follow [`tor_status_stream`]
 /// for the rest.
 ///
-/// Starting when it is already running returns the port it is already on
+/// Starting when it is already running returns where it already is
 /// rather than an error, so a settings screen rebuilt at the wrong moment
 /// cannot end up with two.
 ///
 /// `data_dir` is where Tor keeps its state and its directory cache. It must be
 /// the app's own private storage: the cache is not secret, but the guard list
 /// is a record of how this machine reaches the network.
-pub fn tor_start(data_dir: String) -> Result<u16, String> {
+pub fn tor_start(data_dir: String) -> Result<TorEndpoint, String> {
     let mut guard = service()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(running) = guard.as_ref() {
-        return Ok(running.port());
+        return Ok(running.into());
     }
     let started = runtime()
         .block_on(TorService::start(std::path::Path::new(&data_dir)))
         .map_err(|e| e.to_string())?;
-    let port = started.port();
+    let endpoint = TorEndpoint::from(&started);
     *guard = Some(started);
-    Ok(port)
+    Ok(endpoint)
 }
 
 /// Stop it. Idempotent, so a switch turned off twice is not an error.

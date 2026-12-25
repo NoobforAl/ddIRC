@@ -235,6 +235,7 @@ class Profile {
     String? serverPassword,
     String? nickservPassword,
     ProxyConfig? proxy,
+    ProxyConfig? fileProxy,
     String? nicknameOverride,
   }) {
     // An identity's nick replaces the one typed here, and takes its own
@@ -258,6 +259,7 @@ class Profile {
           ? null
           : nickservPassword,
       proxy: proxy,
+      fileProxy: fileProxy,
     );
   }
 
@@ -265,7 +267,11 @@ class Profile {
   ///
   /// The same rule as [toConfig]: the password is passed in rather than
   /// stored, so it exists only for the length of the call.
-  XmppConfig toXmppConfig({String? password, ProxyConfig? proxy}) {
+  XmppConfig toXmppConfig({
+    String? password,
+    ProxyConfig? proxy,
+    ProxyConfig? fileProxy,
+  }) {
     return XmppConfig(
       jid: nickname.trim(),
       password: password ?? '',
@@ -275,6 +281,7 @@ class Profile {
       port: port == xmppDefaultPort ? null : port,
       rooms: channels,
       proxy: proxy,
+      fileProxy: fileProxy,
     );
   }
 
@@ -285,14 +292,16 @@ class Profile {
   /// The session model keeps a [ServerConfig] for a few things - the host to
   /// name in messages, the proxy to badge - and an XMPP account has the same
   /// answers to give, so it is described in the shape they already read.
-  ServerConfig toDisplayConfig({ProxyConfig? proxy}) => ServerConfig(
-    host: serverName,
-    port: port,
-    nickname: nickname,
-    altNicks: const [],
-    channels: channels,
-    proxy: proxy,
-  );
+  ServerConfig toDisplayConfig({ProxyConfig? proxy, ProxyConfig? fileProxy}) =>
+      ServerConfig(
+        host: serverName,
+        port: port,
+        nickname: nickname,
+        altNicks: const [],
+        channels: channels,
+        proxy: proxy,
+        fileProxy: fileProxy,
+      );
 
   /// The port XMPP servers offer TLS from the first byte on (XEP-0368).
   static const xmppDefaultPort = 5223;

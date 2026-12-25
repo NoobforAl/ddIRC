@@ -15,6 +15,7 @@ pub(super) fn config() -> XmppConfig {
         nickname: Some("alice".to_owned()),
         extra_root_cert: None,
         proxy: None,
+        file_proxy: None,
     }
 }
 

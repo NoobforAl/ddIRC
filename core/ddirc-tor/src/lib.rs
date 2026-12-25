@@ -102,12 +102,46 @@ impl TorStatus {
     }
 }
 
+/// What a client must say to use the listener. Made up at every start, never
+/// stored, and known only to this process.
+#[derive(Clone)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+impl Credentials {
+    fn random() -> Result<Self, TorError> {
+        let mut bytes = [0u8; 32];
+        rustls::crypto::aws_lc_rs::default_provider()
+            .secure_random
+            .fill(&mut bytes)
+            .map_err(|_| TorError::Start("no randomness from the system".to_owned()))?;
+        Ok(Credentials {
+            username: "ddirc".to_owned(),
+            password: bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        })
+    }
+
+    fn accepts(&self, username: &[u8], password: &[u8]) -> bool {
+        username == self.username.as_bytes() && password == self.password.as_bytes()
+    }
+}
+
+impl std::fmt::Debug for Credentials {
+    /// Redacted, so a stray `{:?}` cannot put the password in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credentials(<redacted>)")
+    }
+}
+
 /// A running embedded Tor, and the loopback port it answers SOCKS5 on.
 ///
 /// Dropping this stops it: the tasks are aborted and the listener closes, so
 /// there is no way to leave a proxy running that nothing owns.
 pub struct TorService {
     port: u16,
+    credentials: Credentials,
     status: watch::Receiver<TorStatus>,
     tasks: Vec<JoinHandle<()>>,
     /// Held so the client outlives the tasks using it, and so `stop` is the
@@ -160,6 +194,8 @@ impl TorService {
             .map_err(TorError::Listen)?;
         let port = listener.local_addr().map_err(TorError::Listen)?.port();
 
+        let credentials = Credentials::random()?;
+
         let (tx, status) = watch::channel(TorStatus::starting());
 
         let mut events = client.bootstrap_events();
@@ -179,7 +215,7 @@ impl TorService {
             }
         });
 
-        let serving = tokio::spawn(socks::serve(listener, client.clone()));
+        let serving = tokio::spawn(socks::serve(listener, client.clone(), credentials.clone()));
 
         // Bootstrapping is kicked off rather than waited for. `OnDemand` would
         // start it at the first connection anyway; doing it now means the wait
@@ -195,6 +231,7 @@ impl TorService {
         tracing::info!("tor: SOCKS5 on 127.0.0.1:{port}, bootstrapping");
         Ok(TorService {
             port,
+            credentials,
             status,
             tasks: vec![reporter, serving, bootstrap],
             _client: client,
@@ -204,6 +241,11 @@ impl TorService {
     /// The loopback port to point the proxy setting at.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The username and password that port asks for.
+    pub fn credentials(&self) -> &Credentials {
+        &self.credentials
     }
 
     /// The current status, without waiting.

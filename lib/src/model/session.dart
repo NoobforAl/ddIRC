@@ -542,7 +542,25 @@ class SessionModel extends ChangeNotifier {
   /// reverse offer asks us to listen, listening means disclosing an address,
   /// and the core refuses that behind a proxy. Better to say so on the row
   /// than to offer an Accept button whose only outcome is a refusal.
-  bool get usesProxy => config.proxy != null;
+  /// True as well when only its files do: a server on this machine is dialled
+  /// directly, and what is offered over it still goes through the proxy.
+  bool get usesProxy => _proxy != null || _fileProxy != null;
+
+  /// The proxy this connection is made through now, or null for none.
+  ///
+  /// Not [config]'s, which is the one it was opened with: a connection can be
+  /// moved while it is up.
+  ProxyConfig? get proxy => _proxy;
+
+  late ProxyConfig? _proxy = config.proxy;
+  late ProxyConfig? _fileProxy = config.fileProxy;
+
+  /// The core has been told to use another way out. See [Workspace].
+  void routeChanged(ProxyConfig? proxy, ProxyConfig? fileProxy) {
+    _proxy = proxy;
+    _fileProxy = fileProxy;
+    if (!_disposed) notifyListeners();
+  }
 
   /// What to show above the composer, or null for nothing.
   Notice? get notice => _notice;

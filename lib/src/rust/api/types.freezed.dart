@@ -730,6 +730,304 @@ as String,
 }
 
 /// @nodoc
+mixin _$ConnectionRoute {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ConnectionRoute()';
+}
+
+
+}
+
+/// @nodoc
+class $ConnectionRouteCopyWith<$Res>  {
+$ConnectionRouteCopyWith(ConnectionRoute _, $Res Function(ConnectionRoute) __);
+}
+
+
+/// Adds pattern-matching-related methods to [ConnectionRoute].
+extension ConnectionRoutePatterns on ConnectionRoute {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ConnectionRoute_Open value)?  open,TResult Function( ConnectionRoute_Hold value)?  hold,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that);case ConnectionRoute_Hold() when hold != null:
+return hold(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ConnectionRoute_Open value)  open,required TResult Function( ConnectionRoute_Hold value)  hold,}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open():
+return open(_that);case ConnectionRoute_Hold():
+return hold(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ConnectionRoute_Open value)?  open,TResult? Function( ConnectionRoute_Hold value)?  hold,}){
+final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that);case ConnectionRoute_Hold() when hold != null:
+return hold(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)?  open,TResult Function( String reason)?  hold,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold() when hold != null:
+return hold(_that.reason);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)  open,required TResult Function( String reason)  hold,}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open():
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold():
+return hold(_that.reason);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( ProxyConfig? proxy,  ProxyConfig? fileProxy)?  open,TResult? Function( String reason)?  hold,}) {final _that = this;
+switch (_that) {
+case ConnectionRoute_Open() when open != null:
+return open(_that.proxy,_that.fileProxy);case ConnectionRoute_Hold() when hold != null:
+return hold(_that.reason);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class ConnectionRoute_Open extends ConnectionRoute {
+  const ConnectionRoute_Open({this.proxy, this.fileProxy}): super._();
+  
+
+ final  ProxyConfig? proxy;
+ final  ProxyConfig? fileProxy;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ConnectionRoute_OpenCopyWith<ConnectionRoute_Open> get copyWith => _$ConnectionRoute_OpenCopyWithImpl<ConnectionRoute_Open>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute_Open&&(identical(other.proxy, proxy) || other.proxy == proxy)&&(identical(other.fileProxy, fileProxy) || other.fileProxy == fileProxy));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,proxy,fileProxy);
+}
+
+@override
+String toString() {
+    return 'ConnectionRoute.open(proxy: $proxy, fileProxy: $fileProxy)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ConnectionRoute_OpenCopyWith<$Res> implements $ConnectionRouteCopyWith<$Res> {
+  factory $ConnectionRoute_OpenCopyWith(ConnectionRoute_Open value, $Res Function(ConnectionRoute_Open) _then) = _$ConnectionRoute_OpenCopyWithImpl;
+@useResult
+$Res call({
+ ProxyConfig? proxy, ProxyConfig? fileProxy
+});
+
+
+
+
+}
+/// @nodoc
+class _$ConnectionRoute_OpenCopyWithImpl<$Res>
+    implements $ConnectionRoute_OpenCopyWith<$Res> {
+  _$ConnectionRoute_OpenCopyWithImpl(this._self, this._then);
+
+  final ConnectionRoute_Open _self;
+  final $Res Function(ConnectionRoute_Open) _then;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? proxy = freezed,Object? fileProxy = freezed,}) {
+  return _then(ConnectionRoute_Open(
+proxy: freezed == proxy ? _self.proxy : proxy // ignore: cast_nullable_to_non_nullable
+as ProxyConfig?,fileProxy: freezed == fileProxy ? _self.fileProxy : fileProxy // ignore: cast_nullable_to_non_nullable
+as ProxyConfig?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ConnectionRoute_Hold extends ConnectionRoute {
+  const ConnectionRoute_Hold({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ConnectionRoute_HoldCopyWith<ConnectionRoute_Hold> get copyWith => _$ConnectionRoute_HoldCopyWithImpl<ConnectionRoute_Hold>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ConnectionRoute_Hold&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'ConnectionRoute.hold(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ConnectionRoute_HoldCopyWith<$Res> implements $ConnectionRouteCopyWith<$Res> {
+  factory $ConnectionRoute_HoldCopyWith(ConnectionRoute_Hold value, $Res Function(ConnectionRoute_Hold) _then) = _$ConnectionRoute_HoldCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$ConnectionRoute_HoldCopyWithImpl<$Res>
+    implements $ConnectionRoute_HoldCopyWith<$Res> {
+  _$ConnectionRoute_HoldCopyWithImpl(this._self, this._then);
+
+  final ConnectionRoute_Hold _self;
+  final $Res Function(ConnectionRoute_Hold) _then;
+
+/// Create a copy of ConnectionRoute
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(ConnectionRoute_Hold(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$ConnectionStatus {
 
 

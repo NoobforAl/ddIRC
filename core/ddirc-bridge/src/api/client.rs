@@ -19,7 +19,8 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 
 use crate::api::types::{
-    Availability, CleanOutcome, IrcEvent, ProbeReport, ReplyRef, ServerConfig, XmppConfig,
+    Availability, CleanOutcome, ConnectionRoute, IrcEvent, ProbeReport, ReplyRef, ServerConfig,
+    XmppConfig,
 };
 use crate::frb_generated::StreamSink;
 
@@ -466,6 +467,15 @@ pub fn catch_up_chats(id: u64, since_ms: i64) -> Result<(), String> {
 /// wakes the existing actor rather than replacing it.
 pub fn reconnect(id: u64) -> Result<(), String> {
     send(id, ClientCommand::Reconnect)
+}
+
+/// Change which way a connection leaves this machine, or hold it.
+///
+/// The connection is dropped and made again the new way, and its id and
+/// scrollback survive. Ignored when it changes nothing, so it is safe to call
+/// on every settings change.
+pub fn set_route(id: u64, route: ConnectionRoute) -> Result<(), String> {
+    send(id, ClientCommand::SetRoute(route.into()))
 }
 
 /// Disconnect and release the connection.

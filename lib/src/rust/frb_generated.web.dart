@@ -55,6 +55,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ChatMessage dco_decode_box_autoadd_chat_message(dynamic raw);
 
   @protected
+  ConnectionRoute dco_decode_box_autoadd_connection_route(dynamic raw);
+
+  @protected
   ConnectionStatus dco_decode_box_autoadd_connection_status(dynamic raw);
 
   @protected
@@ -122,6 +125,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CleanOutcome dco_decode_clean_outcome(dynamic raw);
+
+  @protected
+  ConnectionRoute dco_decode_connection_route(dynamic raw);
 
   @protected
   ConnectionStatus dco_decode_connection_status(dynamic raw);
@@ -271,6 +277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextSpan dco_decode_text_span(dynamic raw);
 
   @protected
+  TorEndpoint dco_decode_tor_endpoint(dynamic raw);
+
+  @protected
   TorStatus dco_decode_tor_status(dynamic raw);
 
   @protected
@@ -324,6 +333,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ChatMessage sse_decode_box_autoadd_chat_message(SseDeserializer deserializer);
+
+  @protected
+  ConnectionRoute sse_decode_box_autoadd_connection_route(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ConnectionStatus sse_decode_box_autoadd_connection_status(
@@ -401,6 +415,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CleanOutcome sse_decode_clean_outcome(SseDeserializer deserializer);
+
+  @protected
+  ConnectionRoute sse_decode_connection_route(SseDeserializer deserializer);
 
   @protected
   ConnectionStatus sse_decode_connection_status(SseDeserializer deserializer);
@@ -562,6 +579,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextSpan sse_decode_text_span(SseDeserializer deserializer);
 
   @protected
+  TorEndpoint sse_decode_tor_endpoint(SseDeserializer deserializer);
+
+  @protected
   TorStatus sse_decode_tor_status(SseDeserializer deserializer);
 
   @protected
@@ -624,6 +644,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_chat_message(
     ChatMessage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_connection_route(
+    ConnectionRoute self,
     SseSerializer serializer,
   );
 
@@ -737,6 +763,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_clean_outcome(CleanOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_connection_route(
+    ConnectionRoute self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_connection_status(
@@ -935,6 +967,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_text_span(TextSpan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tor_endpoint(TorEndpoint self, SseSerializer serializer);
 
   @protected
   void sse_encode_tor_status(TorStatus self, SseSerializer serializer);

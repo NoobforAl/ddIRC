@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'types.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 @freezed
 sealed class AuthOutcome with _$AuthOutcome {
@@ -158,6 +158,22 @@ sealed class CleanOutcome with _$CleanOutcome {
   /// `NotAnImage`, because this one probably means a damaged file.
   const factory CleanOutcome.malformed({required String detail}) =
       CleanOutcome_Malformed;
+}
+
+@freezed
+sealed class ConnectionRoute with _$ConnectionRoute {
+  const ConnectionRoute._();
+
+  /// Through `proxy`, or directly when it is null.
+  const factory ConnectionRoute.open({
+    ProxyConfig? proxy,
+    ProxyConfig? fileProxy,
+  }) = ConnectionRoute_Open;
+
+  /// Close the connection and make no other until told otherwise. The reason
+  /// is shown to the user as the connection's status.
+  const factory ConnectionRoute.hold({required String reason}) =
+      ConnectionRoute_Hold;
 }
 
 @freezed
@@ -639,6 +655,10 @@ class ServerConfig {
   /// fallback: if it is set and unreachable, the connection fails.
   final ProxyConfig? proxy;
 
+  /// The proxy for files when the server itself is dialled without one,
+  /// because it is on this machine and a proxy is in force everywhere else.
+  final ProxyConfig? fileProxy;
+
   const ServerConfig({
     required this.host,
     required this.port,
@@ -652,6 +672,7 @@ class ServerConfig {
     this.nickservPassword,
     this.serverPassword,
     this.proxy,
+    this.fileProxy,
   });
 
   @override
@@ -667,7 +688,8 @@ class ServerConfig {
       saslPassword.hashCode ^
       nickservPassword.hashCode ^
       serverPassword.hashCode ^
-      proxy.hashCode;
+      proxy.hashCode ^
+      fileProxy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -685,7 +707,8 @@ class ServerConfig {
           saslPassword == other.saslPassword &&
           nickservPassword == other.nickservPassword &&
           serverPassword == other.serverPassword &&
-          proxy == other.proxy;
+          proxy == other.proxy &&
+          fileProxy == other.fileProxy;
 }
 
 /// Styling for a run of message text.
@@ -885,6 +908,10 @@ class XmppConfig {
   /// fallback: if it is set and unreachable, the connection fails.
   final ProxyConfig? proxy;
 
+  /// The proxy for files when the server itself is dialled without one,
+  /// because it is on this machine and a proxy is in force everywhere else.
+  final ProxyConfig? fileProxy;
+
   const XmppConfig({
     required this.jid,
     required this.password,
@@ -893,6 +920,7 @@ class XmppConfig {
     required this.rooms,
     this.nickname,
     this.proxy,
+    this.fileProxy,
   });
 
   @override
@@ -903,7 +931,8 @@ class XmppConfig {
       port.hashCode ^
       rooms.hashCode ^
       nickname.hashCode ^
-      proxy.hashCode;
+      proxy.hashCode ^
+      fileProxy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -916,5 +945,6 @@ class XmppConfig {
           port == other.port &&
           rooms == other.rooms &&
           nickname == other.nickname &&
-          proxy == other.proxy;
+          proxy == other.proxy &&
+          fileProxy == other.fileProxy;
 }

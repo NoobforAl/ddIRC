@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 use crate::api::events::IrcEvent;
 use crate::api::types::{
     AuthOutcome, ChannelListing, ChatMessage, ConfigError, ConnectionStatus, MemberView, ReplyRef,
-    ServerConfig, Target, WhoisInfo,
+    Route, ServerConfig, Target, WhoisInfo,
 };
 use crate::conn::diagnose;
 use crate::conn::ratelimit::{ReceiveLimiter, SendLimiter};
@@ -216,6 +216,13 @@ pub enum ClientCommand {
     /// does succeed the backoff resets on registration anyway, so nothing is
     /// lost by keeping it.
     Reconnect,
+    /// Leave this machine by another way from now on, or not at all.
+    ///
+    /// If that changes anything the connection is dropped and dialled again the
+    /// new way, keeping its handle and so everything the UI holds for it. If it
+    /// changes nothing it is ignored, so it is safe to send on every settings
+    /// change. File transfers running the old way are stopped.
+    SetRoute(Route),
     /// Disconnect and stop reconnecting.
     Disconnect {
         reason: Option<String>,
@@ -248,6 +255,17 @@ pub enum ClientCommand {
 
 /// How long to keep a connection open after saying `QUIT`.
 const QUIT_LINGER: Duration = Duration::from_millis(750);
+
+/// How long the TCP connection, the proxy and the TLS handshake may take between
+/// them. The XMPP side's bound, for its reason: a proxy that accepts and never
+/// answers would otherwise hold the attempt open for ever. For the dead, not the
+/// slow; Tor circuits take a while.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long after that the server may take to welcome us. Longer than the wait
+/// for capabilities, and long enough for a server that looks up our hostname
+/// and ident before it says anything.
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Give a `QUIT` the chance to leave.
 ///
@@ -289,6 +307,20 @@ enum Disposition {
     /// a network that has just said no to a connection does not warm to the
     /// same one arriving every few seconds, and some answer that with a ban.
     Refused(String),
+    /// The way out changed. Dial again at once, or hold; nothing went wrong.
+    Rerouted,
+}
+
+/// What a command that arrives while there is no connection asks for.
+enum Offline {
+    /// The user asked to disconnect, or the UI went away.
+    Quit,
+    /// Try again now.
+    Retry,
+    /// The way out changed.
+    Rerouted,
+    /// Dealt with, or nothing that can be done offline.
+    Nothing,
 }
 
 /// A handle for driving a connection from outside the actor.
@@ -372,6 +404,8 @@ struct Actor {
     /// morning is one worth resuming this afternoon, however long it has been
     /// down in between.
     ever_registered: bool,
+    /// Why no connection may be made, while that is so. See [`Route::Hold`].
+    held: Option<String>,
     /// Offers and transfers, by the id they were announced with.
     transfers: Transfers,
     /// The `LIST` currently being answered, if any.
@@ -533,6 +567,7 @@ impl Actor {
             recv_limiter: ReceiveLimiter::new(Instant::now()),
             dropped_events: 0,
             ever_registered: false,
+            held: None,
             transfers: Transfers::default(),
             listing: None,
             whois: None,
@@ -572,6 +607,15 @@ impl Actor {
         let mut backoff = Backoff::default();
 
         loop {
+            if let Some(reason) = self.held.clone() {
+                self.status(ConnectionStatus::Disconnected, Some(reason));
+                if !self.wait_to_be_asked(&mut commands).await {
+                    return;
+                }
+                backoff.reset();
+                continue;
+            }
+
             if let Err(error) = self.config.validate() {
                 self.emit(IrcEvent::Error {
                     message: error.to_string(),
@@ -595,6 +639,12 @@ impl Actor {
                 }
                 Disposition::Lost(reason) => (reason, false),
                 Disposition::Refused(reason) => (reason, true),
+                Disposition::Rerouted => {
+                    self.session = Session::new(self.config.nickname.clone());
+                    // The delays measured the old way out.
+                    backoff.reset();
+                    continue;
+                }
             };
 
             // The session is per-connection; membership does not survive a drop.
@@ -609,16 +659,8 @@ impl Actor {
                 !self.ever_registered && backoff.attempt() >= MAX_ATTEMPTS_BEFORE_FIRST_SUCCESS;
             if refused || out_of_patience {
                 self.status(ConnectionStatus::Disconnected, Some(reason));
-                loop {
-                    match commands.recv().await {
-                        Some(ClientCommand::Reconnect) => break,
-                        Some(ClientCommand::Disconnect { .. }) | None => {
-                            self.status(ConnectionStatus::Disconnected, None);
-                            return;
-                        }
-                        // Anything else has nowhere to go while offline.
-                        Some(_) => {}
-                    }
+                if !self.wait_to_be_asked(&mut commands).await {
+                    return;
                 }
                 // Asked for by hand, so the delays start over rather than
                 // resuming at the five minutes the last attempt had reached.
@@ -637,8 +679,9 @@ impl Actor {
                 Some(reason),
             );
 
-            // Stay responsive while waiting out the backoff. Exactly two
-            // things end the wait early: giving up, and being told to hurry.
+            // Stay responsive while waiting out the backoff. Exactly three
+            // things end the wait early: giving up, being told to hurry, and
+            // being given another way out.
             //
             // The loop matters. Without it any other command — a message typed
             // while offline — fell out of the `select!` and dropped straight
@@ -649,16 +692,135 @@ impl Actor {
             loop {
                 tokio::select! {
                     () = &mut wake => break,
-                    command = commands.recv() => match command {
-                        Some(ClientCommand::Disconnect { .. }) | None => {
+                    command = commands.recv() => match self.offline(command) {
+                        Offline::Quit => {
                             self.status(ConnectionStatus::Disconnected, None);
                             return;
                         }
-                        Some(ClientCommand::Reconnect) => break,
-                        // Commands issued while offline have nowhere to go.
-                        Some(_) => {}
+                        Offline::Retry => break,
+                        Offline::Rerouted => {
+                            backoff.reset();
+                            break;
+                        }
+                        Offline::Nothing => {}
                     }
                 }
+            }
+        }
+    }
+
+    /// Stopped: do nothing until a command says to try again. False when the
+    /// user is done with this connection.
+    async fn wait_to_be_asked(&mut self, commands: &mut mpsc::Receiver<ClientCommand>) -> bool {
+        loop {
+            match self.offline(commands.recv().await) {
+                Offline::Quit => {
+                    self.status(ConnectionStatus::Disconnected, None);
+                    return false;
+                }
+                // Also when held: `run` says again why nothing happens. Also
+                // after a refusal: from another address the answer may differ.
+                Offline::Retry | Offline::Rerouted => return true,
+                Offline::Nothing => {}
+            }
+        }
+    }
+
+    /// Handle a command that arrived while there is no connection to use.
+    ///
+    /// What cannot be done is said, not swallowed. Dropping it in silence is how
+    /// a message typed while reconnecting vanished: the composer had been
+    /// cleared, and nothing anywhere said it had not been sent.
+    fn offline(&mut self, command: Option<ClientCommand>) -> Offline {
+        match command {
+            None | Some(ClientCommand::Disconnect { .. }) => Offline::Quit,
+            Some(ClientCommand::Reconnect) => Offline::Retry,
+            Some(ClientCommand::SetRoute(route)) => {
+                if self.set_route(route) {
+                    Offline::Rerouted
+                } else {
+                    Offline::Nothing
+                }
+            }
+            // A transfer has a connection of its own and may still be running.
+            Some(ClientCommand::CancelTransfer { id }) => {
+                self.cancel_transfer(id);
+                Offline::Nothing
+            }
+            // Sent by the app and not by a person, and sent again once online.
+            Some(ClientCommand::SetAvailability { .. } | ClientCommand::CatchUpChats { .. }) => {
+                Offline::Nothing
+            }
+            Some(_) => {
+                self.emit(IrcEvent::Error {
+                    message: "Not connected, so that was not sent.".to_owned(),
+                    fatal: false,
+                });
+                Offline::Nothing
+            }
+        }
+    }
+
+    /// Take on another way out. True if it differs from the one in use.
+    fn set_route(&mut self, route: Route) -> bool {
+        match route {
+            Route::Hold { reason } => {
+                if self.held.as_ref() == Some(&reason) {
+                    return false;
+                }
+                self.held = Some(reason);
+            }
+            Route::Open { proxy, file_proxy } => {
+                if self.held.is_none()
+                    && self.config.proxy == proxy
+                    && self.config.file_proxy == file_proxy
+                {
+                    return false;
+                }
+                self.config.proxy = proxy;
+                self.config.file_proxy = file_proxy;
+                // Held rather than ended when this network cannot go that way
+                // (an onion address with no proxy): the next route may do.
+                self.held = self.config.validate().err().map(|e| e.to_string());
+            }
+        }
+        // Each runs on a connection of its own, made the old way.
+        for (_, cancel) in self.transfers.running.drain() {
+            let _ = cancel.try_send(());
+        }
+        true
+    }
+
+    /// Open the connection, listening for commands while it takes its time.
+    ///
+    /// The dial has no deadline of its own and used to be awaited alone, so a
+    /// proxy that accepted and said nothing left the network at "Connecting" for
+    /// ever, and a disconnect was only read once the dial had succeeded - by
+    /// which time the server had been sent a nick and a password.
+    async fn dial(
+        &mut self,
+        commands: &mut mpsc::Receiver<ClientCommand>,
+    ) -> Result<Result<Client, Disposition>, ConnectionError> {
+        let config = irc_config(&self.config);
+        let mut dialling = Box::pin(Client::from_config(config));
+        let deadline = sleep(DIAL_TIMEOUT);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                client = &mut dialling => return Ok(Ok(client?)),
+                () = &mut deadline => {
+                    return Ok(Err(Disposition::Lost(format!(
+                        "{} did not answer within {} seconds.",
+                        self.config.host,
+                        DIAL_TIMEOUT.as_secs()
+                    ))));
+                }
+                command = commands.recv() => match self.offline(command) {
+                    Offline::Quit => return Ok(Err(Disposition::UserQuit)),
+                    Offline::Rerouted => return Ok(Err(Disposition::Rerouted)),
+                    // Already trying.
+                    Offline::Retry | Offline::Nothing => {}
+                },
             }
         }
     }
@@ -669,7 +831,10 @@ impl Actor {
         commands: &mut mpsc::Receiver<ClientCommand>,
         backoff: &mut Backoff,
     ) -> Result<Disposition, ConnectionError> {
-        let mut client = Client::from_config(irc_config(&self.config)).await?;
+        let mut client = match self.dial(commands).await? {
+            Ok(client) => client,
+            Err(disposition) => return Ok(disposition),
+        };
         let mut stream = client.stream()?;
         let sender = client.sender();
 
@@ -708,6 +873,8 @@ impl Actor {
         // is the same 30 seconds the local server grants a client of its own.
         let negotiation_deadline = sleep(CAP_NEGOTIATION_TIMEOUT);
         tokio::pin!(negotiation_deadline);
+        let registration_deadline = sleep(REGISTRATION_TIMEOUT);
+        tokio::pin!(registration_deadline);
 
         loop {
             // Arm a timer only when something is waiting to go out, so a quiet
@@ -732,6 +899,17 @@ impl Actor {
                         auth = self.auth_outcome(outcome);
                     }
                     self.client_tags = sasl.granted("message-tags");
+                }
+
+                // A server that took the connection and never welcomed us.
+                // Nothing else notices: it may be answering our pings.
+                () = &mut registration_deadline, if !registered => {
+                    return Ok(Disposition::Lost(format!(
+                        "{} took the connection and did not complete it within \
+                         {} seconds.",
+                        self.config.host,
+                        REGISTRATION_TIMEOUT.as_secs()
+                    )));
                 }
 
                 // Flush one queued command when the rate limiter allows.
@@ -762,6 +940,14 @@ impl Actor {
                         )));
                         linger(&mut stream).await;
                         return Ok(Disposition::UserQuit);
+                    }
+                    if let ClientCommand::SetRoute(route) = command {
+                        if self.set_route(route) {
+                            let _ = sender.send(Irc::QUIT(Some("ddIRC".to_owned())));
+                            linger(&mut stream).await;
+                            return Ok(Disposition::Rerouted);
+                        }
+                        continue;
                     }
                     // The file commands are handled here rather than in
                     // `queue` because two of them are async — binding a port
@@ -985,7 +1171,7 @@ impl Actor {
             // getting here at all means it raced the connection coming back.
             ClientCommand::Reconnect => {}
             // Handled before reaching the queue.
-            ClientCommand::Disconnect { .. } => {}
+            ClientCommand::Disconnect { .. } | ClientCommand::SetRoute(_) => {}
             // Also handled before reaching the queue: two of the three are
             // async, and only one of them produces a protocol message at all.
             // Listed rather than caught by a wildcard, so that a command added
@@ -1643,12 +1829,21 @@ impl Actor {
 
         // Before the resume request below as well as before the dial: an offer
         // that may not be taken up gets nothing said to its sender either.
+        let server_here = transfer::is_this_machine(&self.config.host);
+        // Someone on this machine offering through a server on this machine: the
+        // app's own local server. That never leaves it, so it is not proxied, as
+        // the connection it arrived on is not. Everything else goes the way
+        // files go - which the server being here does not change, because what
+        // is here may be a bouncer, or a tunnel to somewhere else.
+        let stays_here = server_here
+            && self.config.proxy.is_none()
+            && pending
+                .offer
+                .addr
+                .is_some_and(|addr| addr.to_canonical().is_loopback());
+        let proxy = self.config.file_route().filter(|_| !stays_here).cloned();
         if let Some(addr) = pending.offer.addr {
-            let allowed = transfer::check_destination(
-                addr,
-                self.config.proxy.is_some(),
-                transfer::is_this_machine(&self.config.host),
-            );
+            let allowed = transfer::check_destination(addr, proxy.is_some(), server_here);
             if let Err(e) = allowed {
                 self.emit(ended(id, pending.channel, pending.offer.filename, Err(e)));
                 return;
@@ -1659,7 +1854,6 @@ impl Actor {
         self.transfers.running.insert(id, cancel_tx);
 
         let events = self.events.clone();
-        let proxy = self.config.proxy.clone();
         let channel = pending.channel;
         let filename = pending.offer.filename.clone();
         let from = pending.from.clone();
@@ -2337,6 +2531,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::api::types::ProxyConfig;
 
     #[test]
     fn outgoing_messages_cannot_inject_commands() {
@@ -2569,6 +2764,221 @@ mod tests {
             !attempts_again(&mut rx, Duration::from_millis(400)).await,
             "a message sent while offline must not trigger a reconnect"
         );
+    }
+
+    // ---------------------------------------------------------------------
+    // The way out.
+    //
+    // A listener stands in for the server and another for the proxy, and what
+    // is held is which of them gets a connection. Neither ever answers, so the
+    // dial stays open and nothing depends on timing.
+    // ---------------------------------------------------------------------
+
+    async fn listening() -> (tokio::net::TcpListener, u16) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    fn socks(port: u16) -> ProxyConfig {
+        ProxyConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            ..Default::default()
+        }
+    }
+
+    fn through(port: u16) -> ClientCommand {
+        ClientCommand::SetRoute(Route::Open {
+            proxy: Some(socks(port)),
+            file_proxy: None,
+        })
+    }
+
+    fn hold() -> ClientCommand {
+        ClientCommand::SetRoute(Route::Hold {
+            reason: "Tor is starting.".to_owned(),
+        })
+    }
+
+    async fn dialled(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        tokio::time::timeout(Duration::from_secs(10), listener.accept())
+            .await
+            .expect("should have been dialled")
+            .unwrap()
+            .0
+    }
+
+    /// Whether nothing dials `listener` for a while.
+    async fn left_alone(listener: &tokio::net::TcpListener) -> bool {
+        tokio::time::timeout(Duration::from_millis(1500), listener.accept())
+            .await
+            .is_err()
+    }
+
+    /// Whether the far end of `socket` goes away, whatever it says first.
+    async fn is_cut(mut socket: tokio::net::TcpStream) -> bool {
+        use tokio::io::AsyncReadExt;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut bytes = [0u8; 1024];
+            while !matches!(socket.read(&mut bytes).await, Ok(0) | Err(_)) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    fn actor_for(
+        port: u16,
+        proxy: Option<ProxyConfig>,
+    ) -> (ConnectionHandle, mpsc::Receiver<IrcEvent>) {
+        spawn(ServerConfig {
+            host: "127.0.0.1".to_owned(),
+            port,
+            nickname: "ddirc".to_owned(),
+            proxy,
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_new_proxy_ends_the_direct_connection_and_is_dialled_instead() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, _rx) = actor_for(server_port, None);
+        let direct = dialled(&server).await;
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(is_cut(direct).await, "the direct connection is still up");
+        assert!(left_alone(&server).await, "it went direct again");
+    }
+
+    #[tokio::test]
+    async fn the_same_route_again_changes_nothing() {
+        let (server, _) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let port = server.local_addr().unwrap().port();
+        let (handle, _rx) = actor_for(port, Some(socks(proxy_port)));
+        let _tunnel = dialled(&proxy).await;
+
+        handle.send(through(proxy_port)).await.unwrap();
+        assert!(left_alone(&proxy).await, "it reconnected for nothing");
+    }
+
+    #[tokio::test]
+    async fn a_held_connection_closes_and_dials_nothing_until_given_a_route() {
+        let (server, server_port) = listening().await;
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = actor_for(server_port, None);
+        let direct = dialled(&server).await;
+
+        handle.send(hold()).await.unwrap();
+        assert_eq!(wait_for_giving_up(&mut rx).await, "Tor is starting.");
+        assert!(is_cut(direct).await);
+
+        // The retry button is not permission to go round the proxy.
+        handle.send(ClientCommand::Reconnect).await.unwrap();
+        assert!(left_alone(&server).await, "held, and it dialled");
+
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+        assert!(left_alone(&server).await);
+    }
+
+    #[tokio::test]
+    async fn a_new_route_revives_a_connection_that_had_given_up() {
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = failing_actor();
+        wait_for_giving_up(&mut rx).await;
+        handle.send(through(proxy_port)).await.unwrap();
+        let _tunnel = dialled(&proxy).await;
+    }
+
+    #[tokio::test]
+    async fn an_onion_address_without_a_proxy_is_held_and_not_ended() {
+        let (proxy, proxy_port) = listening().await;
+        let (handle, mut rx) = spawn(ServerConfig {
+            host: "abcdefghij234567.onion".to_owned(),
+            port: 6697,
+            nickname: "ddirc".to_owned(),
+            proxy: Some(socks(proxy_port)),
+            ..Default::default()
+        });
+        let _tunnel = dialled(&proxy).await;
+        handle
+            .send(ClientCommand::SetRoute(Route::Open {
+                proxy: None,
+                file_proxy: None,
+            }))
+            .await
+            .unwrap();
+        wait_for_giving_up(&mut rx).await;
+        handle.send(through(proxy_port)).await.unwrap();
+        let _again = dialled(&proxy).await;
+    }
+
+    #[tokio::test]
+    async fn a_message_typed_while_offline_is_reported_and_not_swallowed() {
+        let (handle, mut rx) = failing_actor();
+        wait_for_backoff(&mut rx).await;
+        handle
+            .send(ClientCommand::SendMessage {
+                target: "#somewhere".to_owned(),
+                text: "anyone there?".to_owned(),
+            })
+            .await
+            .unwrap();
+        let said = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = rx.recv().await {
+                if let IrcEvent::Error { message, .. } = event {
+                    if message.contains("not sent") {
+                        return true;
+                    }
+                }
+            }
+            false
+        })
+        .await;
+        assert_eq!(said, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn disconnect_is_heard_while_still_dialling() {
+        let (server, server_port) = listening().await;
+        let (handle, mut rx) = actor_for(server_port, None);
+        let dialling = dialled(&server).await;
+        handle
+            .send(ClientCommand::Disconnect { reason: None })
+            .await
+            .unwrap();
+        assert!(is_cut(dialling).await);
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while rx.recv().await.is_some() {}
+        })
+        .await;
+        assert!(closed.is_ok(), "the actor should have ended");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_accepts_and_says_nothing_is_not_waited_for_for_ever() {
+        let (server, server_port) = listening().await;
+        let (_handle, mut rx) = actor_for(server_port, None);
+        let _held_open = server.accept().await.unwrap();
+        let said = tokio::time::timeout(DIAL_TIMEOUT * 3, async {
+            while let Some(event) = rx.recv().await {
+                if let IrcEvent::Status {
+                    status: ConnectionStatus::Reconnecting { .. },
+                    detail,
+                } = event
+                {
+                    return detail.unwrap_or_default();
+                }
+            }
+            String::new()
+        })
+        .await
+        .expect("the dial should have a deadline");
+        assert!(said.contains("did not answer"), "{said}");
     }
 
     #[tokio::test]

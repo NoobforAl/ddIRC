@@ -100,6 +100,8 @@ class _GlobalProxySectionState extends State<GlobalProxySection> {
           label: 'Status',
           value: overridden
               ? 'Off — built-in Tor is switched on above'
+              : settings.addressLost
+              ? 'On — but its address is missing'
               : active == null
               ? 'Off — connections go direct'
               : 'On — ${active.label}',
@@ -108,7 +110,7 @@ class _GlobalProxySectionState extends State<GlobalProxySection> {
           label: 'Applies to',
           value: overridden
               ? 'Nothing, while built-in Tor is on'
-              : active == null
+              : active == null && !settings.addressLost
               ? 'Nothing, until it is switched on'
               : 'Every network set to "App default"',
         ),
@@ -119,6 +121,14 @@ class _GlobalProxySectionState extends State<GlobalProxySection> {
                 'address saved here is kept, and comes back with it.',
           )
         else ...[
+          if (settings.addressLost)
+            const SettingsNote(
+              text:
+                  'The saved address could not be read, so networks set to '
+                  '"App default" will not connect. Enter it again, or stop '
+                  'using a proxy to let them connect directly.',
+              isError: true,
+            ),
           ProxyFields(
             controller: form,
             shakeTick: _shake,
@@ -126,7 +136,7 @@ class _GlobalProxySectionState extends State<GlobalProxySection> {
           ),
           SettingsActions(
             children: [
-              if (active != null)
+              if (active != null || settings.addressLost)
                 SettingsDangerButton(
                   label: 'Stop using it',
                   onPressed: _busy ? null : () => _stop(settings),

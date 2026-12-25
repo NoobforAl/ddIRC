@@ -60,10 +60,29 @@ only, and every property below is a deliberate one.
   hostname rather than an address, so nothing on this machine looks up where the
   user is about to connect. This is the reason for SOCKS5 over an HTTP proxy,
   and it is what makes the setting usable with Tor.
-- **The proxy is resolved in Dart, once, before the config crosses the FFI.**
+- **The proxy is resolved in Dart, in one place** (`lib/src/model/proxy.dart`).
   The core is handed one answer — a proxy or none — rather than a policy to
   interpret, so there is no second place where a per-server override could be
   read differently from the app-wide setting.
+- **A live connection follows the setting.** When the answer changes, the core is
+  told (`ClientCommand::SetRoute`): it closes the connection and makes it again
+  the new way, and stops file transfers running the old way. So switching the
+  built-in Tor on moves the networks that are already up, and a Tor that
+  restarted is followed to its new port. While Tor starts, networks are held and
+  nothing is dialled.
+- **Losing a proxy never means going direct by itself.** Switching Tor or a proxy
+  off leaves its networks closed until the user presses *Retry now* on each. A
+  proxy that was chosen and whose address is missing or unreadable holds the
+  network as well; it is not read as "no proxy".
+- **The built-in Tor's port asks for a password.** It listens on loopback only,
+  which keeps the network out and not the other programs on the device. The
+  username and password are made up at each start, kept in memory only, and
+  stopping Tor closes every connection it was carrying.
+- **A server on this machine is dialled directly, and its files are not.** Such a
+  connection never leaves the machine, so it needs no proxy. What is on this
+  machine may be a bouncer or a tunnel, though, so a file offered or uploaded
+  through it goes through whatever proxy is in force, unless the file is on this
+  machine too.
 - **A per-server "Direct" choice is explicit.** It is a selected option, not an
   empty field, so a network is never exempted from the proxy by accident. The
   editor says plainly that such a network will still see the user's address.

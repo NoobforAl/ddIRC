@@ -289,6 +289,7 @@ fn parse_client(args: Vec<String>) -> Result<Parsed, String> {
             nickname: None,
             extra_root_cert: config.extra_root_cert,
             proxy: config.proxy,
+            file_proxy: None,
         };
         if let Some(proxy) = &mut account.proxy {
             proxy.username = proxy_user;

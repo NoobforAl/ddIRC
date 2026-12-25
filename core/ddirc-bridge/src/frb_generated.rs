@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2090012064;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -886791475;
 
 // Section: executor
 
@@ -1003,6 +1003,40 @@ fn wire__crate__api__client__set_nick_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::client::set_nick(api_id, api_nick)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__client__set_route_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_route",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_id = <u64>::sse_decode(&mut deserializer);
+            let api_route = <crate::api::types::ConnectionRoute>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::client::set_route(api_id, api_route)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2483,6 +2517,32 @@ impl SseDecode for crate::api::types::CleanOutcome {
     }
 }
 
+impl SseDecode for crate::api::types::ConnectionRoute {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_proxy =
+                    <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
+                let mut var_fileProxy =
+                    <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
+                return crate::api::types::ConnectionRoute::Open {
+                    proxy: var_proxy,
+                    file_proxy: var_fileProxy,
+                };
+            }
+            1 => {
+                let mut var_reason = <String>::sse_decode(deserializer);
+                return crate::api::types::ConnectionRoute::Hold { reason: var_reason };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
 impl SseDecode for crate::api::types::ConnectionStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3297,6 +3357,7 @@ impl SseDecode for crate::api::types::ServerConfig {
         let mut var_nickservPassword = <Option<String>>::sse_decode(deserializer);
         let mut var_serverPassword = <Option<String>>::sse_decode(deserializer);
         let mut var_proxy = <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
+        let mut var_fileProxy = <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
         return crate::api::types::ServerConfig {
             host: var_host,
             port: var_port,
@@ -3310,6 +3371,7 @@ impl SseDecode for crate::api::types::ServerConfig {
             nickserv_password: var_nickservPassword,
             server_password: var_serverPassword,
             proxy: var_proxy,
+            file_proxy: var_fileProxy,
         };
     }
 }
@@ -3432,6 +3494,20 @@ impl SseDecode for crate::api::types::TextSpan {
     }
 }
 
+impl SseDecode for crate::api::tor::TorEndpoint {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_port = <u16>::sse_decode(deserializer);
+        let mut var_username = <String>::sse_decode(deserializer);
+        let mut var_password = <String>::sse_decode(deserializer);
+        return crate::api::tor::TorEndpoint {
+            port: var_port,
+            username: var_username,
+            password: var_password,
+        };
+    }
+}
+
 impl SseDecode for crate::api::tor::TorStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3527,6 +3603,7 @@ impl SseDecode for crate::api::types::XmppConfig {
         let mut var_rooms = <Vec<String>>::sse_decode(deserializer);
         let mut var_nickname = <Option<String>>::sse_decode(deserializer);
         let mut var_proxy = <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
+        let mut var_fileProxy = <Option<crate::api::types::ProxyConfig>>::sse_decode(deserializer);
         return crate::api::types::XmppConfig {
             jid: var_jid,
             password: var_password,
@@ -3535,6 +3612,7 @@ impl SseDecode for crate::api::types::XmppConfig {
             rooms: var_rooms,
             nickname: var_nickname,
             proxy: var_proxy,
+            file_proxy: var_fileProxy,
         };
     }
 }
@@ -3575,61 +3653,62 @@ fn pde_ffi_dispatcher_primary_impl(
         26 => wire__crate__api__client__send_reply_impl(port, ptr, rust_vec_len, data_len),
         27 => wire__crate__api__client__set_availability_impl(port, ptr, rust_vec_len, data_len),
         28 => wire__crate__api__client__set_nick_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__client__set_topic_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__store__store_add_mark_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__store__store_append_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__store__store_around_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__store__store_before_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__store__store_clear_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__store__store_close_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__store__store_conversation_states_impl(
+        29 => wire__crate__api__client__set_route_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__client__set_topic_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__store__store_add_mark_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__store__store_append_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__store__store_around_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__store__store_before_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__store__store_clear_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__store__store_close_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__store__store_conversation_states_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__store__store_edit_line_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__store__store_forget_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__store__store_forget_people_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__store__store_forget_persona_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__store__store_forget_persona_nicks_impl(
+        38 => wire__crate__api__store__store_edit_line_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__store__store_forget_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__store__store_forget_people_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__store__store_forget_persona_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__store__store_forget_persona_nicks_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__store__store_forget_profile_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__store__store_last_seen_ms_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__store__store_marks_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__store__store_open_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__store__store_people_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__store__store_persona_nicks_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__store__store_personas_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__store__store_recent_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__store__store_remove_line_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__store__store_remove_mark_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__store__store_search_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__store__store_set_conversation_state_impl(
+        43 => wire__crate__api__store__store_forget_profile_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__store__store_last_seen_ms_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__store__store_marks_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__store__store_open_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__store__store_people_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__store__store_persona_nicks_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__store__store_personas_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__store__store_recent_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__store__store_remove_line_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__store__store_remove_mark_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__store__store_search_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__store__store_set_conversation_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__store__store_set_person_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__store__store_set_persona_impl(port, ptr, rust_vec_len, data_len),
-        57 => {
+        56 => wire__crate__api__store__store_set_person_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__store__store_set_persona_impl(port, ptr, rust_vec_len, data_len),
+        58 => {
             wire__crate__api__store__store_set_persona_nick_impl(port, ptr, rust_vec_len, data_len)
         }
-        58 => wire__crate__api__store__store_stats_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__client__test_connection_impl(port, ptr, rust_vec_len, data_len),
-        60 => {
+        59 => wire__crate__api__store__store_stats_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__client__test_connection_impl(port, ptr, rust_vec_len, data_len),
+        61 => {
             wire__crate__api__client__test_connection_xmpp_impl(port, ptr, rust_vec_len, data_len)
         }
-        61 => wire__crate__api__tor__tor_port_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__tor__tor_start_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__tor__tor_status_stream_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__tor__tor_stop_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__client__whois_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__tor__tor_port_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__tor__tor_start_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__tor__tor_status_stream_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__tor__tor_stop_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__client__whois_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3643,8 +3722,8 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         9 => wire__crate__api__client__default_tls_port_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__store__store_is_open_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__client__tor_socks_port_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__store__store_is_open_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__client__tor_socks_port_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3789,6 +3868,36 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::CleanOutcome>
     for crate::api::types::CleanOutcome
 {
     fn into_into_dart(self) -> crate::api::types::CleanOutcome {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::ConnectionRoute {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::types::ConnectionRoute::Open { proxy, file_proxy } => [
+                0.into_dart(),
+                proxy.into_into_dart().into_dart(),
+                file_proxy.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::types::ConnectionRoute::Hold { reason } => {
+                [1.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::types::ConnectionRoute
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::ConnectionRoute>
+    for crate::api::types::ConnectionRoute
+{
+    fn into_into_dart(self) -> crate::api::types::ConnectionRoute {
         self
     }
 }
@@ -4366,6 +4475,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::ServerConfig {
             self.nickserv_password.into_into_dart().into_dart(),
             self.server_password.into_into_dart().into_dart(),
             self.proxy.into_into_dart().into_dart(),
+            self.file_proxy.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4517,6 +4627,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::TextSpan>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::tor::TorEndpoint {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.port.into_into_dart().into_dart(),
+            self.username.into_into_dart().into_dart(),
+            self.password.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::tor::TorEndpoint {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::tor::TorEndpoint>
+    for crate::api::tor::TorEndpoint
+{
+    fn into_into_dart(self) -> crate::api::tor::TorEndpoint {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::tor::TorStatus {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4575,6 +4704,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::XmppConfig {
             self.rooms.into_into_dart().into_dart(),
             self.nickname.into_into_dart().into_dart(),
             self.proxy.into_into_dart().into_dart(),
+            self.file_proxy.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4717,6 +4847,26 @@ impl SseEncode for crate::api::types::CleanOutcome {
             crate::api::types::CleanOutcome::Malformed { detail } => {
                 <i32>::sse_encode(3, serializer);
                 <String>::sse_encode(detail, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::types::ConnectionRoute {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::types::ConnectionRoute::Open { proxy, file_proxy } => {
+                <i32>::sse_encode(0, serializer);
+                <Option<crate::api::types::ProxyConfig>>::sse_encode(proxy, serializer);
+                <Option<crate::api::types::ProxyConfig>>::sse_encode(file_proxy, serializer);
+            }
+            crate::api::types::ConnectionRoute::Hold { reason } => {
+                <i32>::sse_encode(1, serializer);
+                <String>::sse_encode(reason, serializer);
             }
             _ => {
                 unimplemented!("");
@@ -5382,6 +5532,7 @@ impl SseEncode for crate::api::types::ServerConfig {
         <Option<String>>::sse_encode(self.nickserv_password, serializer);
         <Option<String>>::sse_encode(self.server_password, serializer);
         <Option<crate::api::types::ProxyConfig>>::sse_encode(self.proxy, serializer);
+        <Option<crate::api::types::ProxyConfig>>::sse_encode(self.file_proxy, serializer);
     }
 }
 
@@ -5472,6 +5623,15 @@ impl SseEncode for crate::api::types::TextSpan {
     }
 }
 
+impl SseEncode for crate::api::tor::TorEndpoint {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u16>::sse_encode(self.port, serializer);
+        <String>::sse_encode(self.username, serializer);
+        <String>::sse_encode(self.password, serializer);
+    }
+}
+
 impl SseEncode for crate::api::tor::TorStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5545,6 +5705,7 @@ impl SseEncode for crate::api::types::XmppConfig {
         <Vec<String>>::sse_encode(self.rooms, serializer);
         <Option<String>>::sse_encode(self.nickname, serializer);
         <Option<crate::api::types::ProxyConfig>>::sse_encode(self.proxy, serializer);
+        <Option<crate::api::types::ProxyConfig>>::sse_encode(self.file_proxy, serializer);
     }
 }
 

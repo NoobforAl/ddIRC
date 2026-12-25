@@ -18,6 +18,12 @@ import 'settings.dart';
 /// so several at a time costs nothing structurally — this class is only the
 /// bookkeeping the UI needs: which profiles are live, which one is in front,
 /// and how much unread each is holding.
+///
+/// Also keeps every live connection on the route the settings ask for. A
+/// connection is given its route when it opens and reconnects by itself for as
+/// long as it lives, so without this, a network opened before Tor was switched
+/// on went on reconnecting directly, for hours, under a settings page that said
+/// everything went through Tor.
 class Workspace extends ChangeNotifier {
   Workspace({
     required this.profiles,
@@ -25,7 +31,11 @@ class Workspace extends ChangeNotifier {
     required this.proxies,
     this.onLine,
     this.onRead,
-  });
+  }) {
+    // Tor's comings and goings arrive this way too: [ProxySettings] forwards
+    // them.
+    proxies.addListener(_routesChanged);
+  }
 
   final ProfileStore profiles;
   final AppSettings settings;
@@ -43,9 +53,12 @@ class Workspace extends ChangeNotifier {
   /// The same, for a conversation being opened and therefore seen.
   final void Function(SessionModel, Conversation)? onRead;
 
-  /// The app-wide proxy. Read at connect time rather than held, so changing it
-  /// applies to the next connection without needing to touch live ones.
+  /// The app-wide proxy, listened to for as long as this lives.
   final ProxySettings proxies;
+
+  /// What each live connection was last told about its way out.
+  final Map<String, _Routed> _routed = {};
+  bool _routesDirty = false;
 
   final Map<String, SessionModel> _sessions = {};
   final Map<String, String> _failures = {};
@@ -192,7 +205,13 @@ class Workspace extends ChangeNotifier {
       // Settled here, once, rather than inside the core: the choice between
       // the app-wide proxy and this server's own is the app's to make, and
       // the core is better off being handed an answer.
+      final builtIn = proxies.route == ProxyRoute.builtIn;
       final proxy = await resolveProxy(profile, proxies, profiles);
+      // The same answer with the proxy for files in it. A hold is not one of
+      // the possible starts; it is applied below, once there is a connection to
+      // apply it to.
+      final route = await resolveRoute(profile, proxies, profiles);
+      final fileProxy = route is ConnectionRoute_Open ? route.fileProxy : null;
       if (proxy != null) {
         AppLog.instance.debug(
           '[${profile.serverName}] connecting through SOCKS5 '
@@ -207,9 +226,13 @@ class Workspace extends ChangeNotifier {
         // none of what the IRC branch reads - a server password, NickServ, a
         // persona - applies, and none of it is read.
         id = await core.connectXmpp(
-          config: profile.toXmppConfig(password: password, proxy: proxy),
+          config: profile.toXmppConfig(
+            password: password,
+            proxy: proxy,
+            fileProxy: fileProxy,
+          ),
         );
-        config = profile.toDisplayConfig(proxy: proxy);
+        config = profile.toDisplayConfig(proxy: proxy, fileProxy: fileProxy);
       } else {
         // The server password and NickServ password are read unconditionally -
         // a missing key is just a fast null, and neither has a companion field
@@ -228,6 +251,7 @@ class Workspace extends ChangeNotifier {
           serverPassword: serverPassword,
           nickservPassword: nickservPassword,
           proxy: proxy,
+          fileProxy: fileProxy,
           nicknameOverride: personaNick,
         );
         id = await core.connect(config: config);
@@ -253,6 +277,15 @@ class Workspace extends ChangeNotifier {
       _watch(profile.id, session);
 
       _sessions[profile.id] = session;
+      _routed[profile.id] = _Routed(
+        profile,
+        ConnectionRoute_Open(proxy: proxy, fileProxy: fileProxy),
+        viaTor: builtIn,
+      );
+      // Tor may still be starting, and the settings may have changed while the
+      // keychain was being read.
+      await _reroute(profile.id);
+      if (_sessions[profile.id] != session) return _failures[profile.id];
       if (focus || _active == null) _active = profile.id;
       return null;
     } catch (e) {
@@ -272,6 +305,7 @@ class Workspace extends ChangeNotifier {
   void disconnect(String profileId) {
     final session = _sessions.remove(profileId);
     if (session == null) return;
+    _routed.remove(profileId);
     _unwatch(profileId, session);
     session.dispose();
 
@@ -298,8 +332,96 @@ class Workspace extends ChangeNotifier {
   Future<String?> reconnect(Profile profile) async {
     final session = _sessions[profile.id];
     if (session == null) return connect(profile);
-    await session.retryNow();
+    // Pressing the button is what a network waiting after Tor was switched off
+    // is waiting for.
+    await _reroute(profile.id, asked: true);
+    if (_sessions[profile.id] == session) await session.retryNow();
     return null;
+  }
+
+  /// The settings say something else about where connections go.
+  ///
+  /// Gathered rather than acted on one by one: Tor reports its progress through
+  /// the same listener, dozens of times while it starts.
+  void _routesChanged() {
+    if (_routesDirty || _closed) return;
+    _routesDirty = true;
+    scheduleMicrotask(() {
+      _routesDirty = false;
+      for (final id in _sessions.keys.toList()) {
+        unawaited(_reroute(id));
+      }
+    });
+  }
+
+  /// Bring one live connection into line with the settings.
+  ///
+  /// [asked] is true when the user has just pressed the button on this very
+  /// network, which is the only thing that lets a connection lose the proxy it
+  /// had. Everything else that could take it away - Tor switched off, a proxy
+  /// no longer used - leaves the network closed and waiting. Someone who used
+  /// Tor for a network did not say, by turning Tor off, that the network may
+  /// now see their address.
+  ///
+  /// One at a time per connection, in the order asked for. Each reads the
+  /// settings when its turn comes, so the last one always leaves the connection
+  /// where the settings are; two at once could reach the core in either order
+  /// and leave it where they were.
+  Future<void> _reroute(String profileId, {bool asked = false}) async {
+    final routed = _routed[profileId];
+    if (routed == null) return;
+    final turn = routed.queue.then((_) => _settle(profileId, routed, asked));
+    routed.queue = turn;
+    await turn;
+  }
+
+  Future<void> _settle(String profileId, _Routed routed, bool asked) async {
+    final session = _sessions[profileId];
+    if (session == null || _routed[profileId] != routed) return;
+    // Read again: it may have been edited since it was connected. The app's own
+    // server is not always in the store, hence the one it was connected with.
+    final profile = profiles.byId(profileId) ?? routed.profile;
+    final builtIn = proxies.route == ProxyRoute.builtIn;
+    if (builtIn) routed.viaTor = true;
+
+    var route = await resolveRoute(profile, proxies, profiles);
+    // Closed in the meantime.
+    if (_routed[profileId] != routed) return;
+
+    if (route is ConnectionRoute_Open && !asked && !isLoopback(profile.host)) {
+      final to = route.proxy == null
+          ? 'directly'
+          : 'through ${route.proxy!.label}';
+      if (routed.viaTor && !builtIn) {
+        route = ConnectionRoute.hold(
+          reason: 'Tor was switched off. Press Retry now to connect $to.',
+        );
+      } else if (routed.open.proxy != null && route.proxy == null) {
+        route = ConnectionRoute.hold(
+          reason: 'The proxy was switched off. Press Retry now to connect $to.',
+        );
+      }
+    }
+    if (route == routed.told) return;
+
+    try {
+      await core.setRoute(id: session.connectionId, route: route);
+    } catch (e) {
+      if (_routed[profileId] != routed) return;
+      // It could not be told, so it cannot be left up on the old route.
+      final message = describeError(e);
+      disconnect(profileId);
+      _failures[profileId] = message;
+      notifyListeners();
+      return;
+    }
+    if (_routed[profileId] != routed) return;
+    routed.told = route;
+    if (route is ConnectionRoute_Open) {
+      routed.open = route;
+      routed.viaTor = builtIn;
+      session.routeChanged(route.proxy, route.fileProxy);
+    }
   }
 
   /// Called when a profile is deleted: its connection must not outlive it.
@@ -318,6 +440,7 @@ class Workspace extends ChangeNotifier {
   void closeAll() {
     if (_closed) return;
     _closed = true;
+    proxies.removeListener(_routesChanged);
     for (final entry in _sessions.entries) {
       final session = entry.value;
       _unwatch(entry.key, session);
@@ -326,6 +449,7 @@ class Workspace extends ChangeNotifier {
       session.dispose();
     }
     _sessions.clear();
+    _routed.clear();
   }
 
   @override
@@ -333,6 +457,28 @@ class Workspace extends ChangeNotifier {
     closeAll();
     super.dispose();
   }
+}
+
+/// What one live connection has been told about its way out.
+class _Routed {
+  _Routed(this.profile, ConnectionRoute_Open route, {required this.viaTor})
+    : open = route,
+      told = route;
+
+  /// The profile it was connected with.
+  final Profile profile;
+
+  /// The last route it was given to connect by.
+  ConnectionRoute_Open open;
+
+  /// The last thing it was told, which may have been to wait.
+  ConnectionRoute told;
+
+  /// Whether built-in Tor has been in force since it was last given a route.
+  bool viaTor;
+
+  /// The changes still being carried out. Never completes with an error.
+  Future<void> queue = Future.value();
 }
 
 /// Makes the [Workspace] available to the widget tree.

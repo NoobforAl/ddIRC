@@ -200,12 +200,11 @@ class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
             ),
             SettingsReadout(
               label: 'Route',
-              // Read from the config this connection was opened with, so
-              // changing the proxy setting does not change what this says
-              // about a connection that is already up.
-              value: config.proxy == null
+              // What this connection is using, not what the settings say: the
+              // two differ while it waits to be told to go another way.
+              value: session.proxy == null
                   ? 'Direct — no proxy'
-                  : 'SOCKS5 via ${config.proxy!.label}',
+                  : 'SOCKS5 via ${session.proxy!.label}',
             ),
             SettingsReadout(
               label: 'Authentication',

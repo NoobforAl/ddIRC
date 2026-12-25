@@ -261,6 +261,7 @@ fn account(port: u16, pki: Option<&Pki>, password: &str) -> XmppConfig {
         nickname: None,
         extra_root_cert: pki.map(|p| p.ca_path.to_string_lossy().into_owned()),
         proxy: None,
+        file_proxy: None,
     }
 }
 

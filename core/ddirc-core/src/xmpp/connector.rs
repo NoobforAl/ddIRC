@@ -101,6 +101,9 @@ pub struct DirectTlsConnector {
     host: String,
     port: u16,
     proxy: Option<ProxyConfig>,
+    /// The way out for uploads: the connection's proxy, or the one given for
+    /// files when the connection has none.
+    file_proxy: Option<ProxyConfig>,
     tls: Arc<ClientConfig>,
     /// The same trust, for a server speaking HTTP: the difference is the
     /// protocol the handshake offers.
@@ -147,6 +150,7 @@ impl DirectTlsConnector {
             host: config.dial_host()?,
             port: config.dial_port(),
             proxy: config.proxy.clone(),
+            file_proxy: config.proxy.clone().or_else(|| config.file_proxy.clone()),
             tls: Arc::new(tls),
             http_tls: Arc::new(http_tls),
             domain: config
@@ -160,9 +164,9 @@ impl DirectTlsConnector {
     ///
     /// The proxy is given the host as a *name*. Resolving it here first would
     /// be a lookup the proxy exists to prevent.
-    async fn dial(&self, host: &str, port: u16) -> io::Result<TcpStream> {
+    async fn dial(host: &str, port: u16, proxy: Option<&ProxyConfig>) -> io::Result<TcpStream> {
         let target = (host, port);
-        let Some(proxy) = &self.proxy else {
+        let Some(proxy) = proxy else {
             return TcpStream::connect(target).await;
         };
         let proxy_address = (proxy.host.as_str(), proxy.port);
@@ -187,10 +191,11 @@ impl DirectTlsConnector {
         port: u16,
         verify: &str,
         config: &Arc<ClientConfig>,
+        proxy: Option<&ProxyConfig>,
     ) -> io::Result<TlsStream<TcpStream>> {
         let name = ServerName::try_from(verify.to_owned())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let tcp = self.dial(host, port).await?;
+        let tcp = Self::dial(host, port, proxy).await?;
         TlsConnector::from(config.clone()).connect(name, tcp).await
     }
 
@@ -212,8 +217,19 @@ impl DirectTlsConnector {
     /// the proxy resolves, and what it resolves is its business.
     pub async fn https_stream(&self, host: &str, port: u16) -> io::Result<TlsStream<TcpStream>> {
         timeout(CONNECT_TIMEOUT, async {
-            if self.proxy.is_some() || (self.inside_account_domain(host) && self.dev_server()) {
-                return self.tls_stream(host, port, host, &self.http_tls).await;
+            // A server on this machine handing out an address on this machine: it
+            // is not reached through a proxy, for the reason the connection to it
+            // is not. Only a name that *is* this machine; anything else such a
+            // server names may be anywhere, and goes the way files go.
+            let stays_here = self.proxy.is_none()
+                && self.inside_account_domain(host)
+                && self.dev_server()
+                && crate::dcc::transfer::is_this_machine(host);
+            let proxy = self.file_proxy.as_ref().filter(|_| !stays_here);
+            if proxy.is_some() || (self.inside_account_domain(host) && self.dev_server()) {
+                return self
+                    .tls_stream(host, port, host, &self.http_tls, proxy)
+                    .await;
             }
             let addresses: Vec<std::net::SocketAddr> =
                 tokio::net::lookup_host((host, port)).await?.collect();
@@ -264,7 +280,13 @@ impl DirectTlsConnector {
 
     async fn establish(&self, domain: &str) -> io::Result<(TlsStream<TcpStream>, ChannelBinding)> {
         let tls = self
-            .tls_stream(&self.host, self.port, domain, &self.tls)
+            .tls_stream(
+                &self.host,
+                self.port,
+                domain,
+                &self.tls,
+                self.proxy.as_ref(),
+            )
             .await?;
         // RFC 9266 `tls-exporter`, which SCRAM-PLUS binds the login to the
         // connection with. TLS 1.3 only; with 1.2 there is none, and the
@@ -421,6 +443,7 @@ mod tests {
             nickname: None,
             extra_root_cert: None,
             proxy,
+            file_proxy: None,
         }
     }
 
@@ -607,6 +630,31 @@ mod tests {
         assert_eq!(atyp, 3, "SOCKS5 address type 3 is a domain name");
         assert_eq!(host, "xmpp.does-not-exist.invalid");
         assert_eq!(port, 5223);
+    }
+
+    /// A server on this machine needs no proxy, and is quite able to be a tunnel
+    /// to one that is not and to name an upload host out there.
+    #[tokio::test]
+    async fn an_upload_uses_the_file_proxy_when_the_server_is_on_this_machine() {
+        let pki = pki();
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy_listener.local_addr().unwrap().port();
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let nowhere = closed.local_addr().unwrap();
+        drop(closed);
+        let proxy = tokio::spawn(socks_once(proxy_listener, nowhere));
+
+        let mut account = account("127.0.0.1", 1, None);
+        account.file_proxy = Some(ProxyConfig {
+            host: "127.0.0.1".to_owned(),
+            port: proxy_port,
+            ..Default::default()
+        });
+        let connector = DirectTlsConnector::with_roots(&account, trusting(&pki)).unwrap();
+        // It fails, the tunnel leads nowhere. What matters is who was asked.
+        let _ = connector.https_stream("upload.example.org", 443).await;
+        let asked = tokio::time::timeout(Duration::from_secs(5), proxy).await;
+        assert!(asked.is_ok(), "the proxy was never asked");
     }
 
     #[tokio::test]

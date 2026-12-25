@@ -420,7 +420,9 @@ impl Session {
                 fx.error("That is not available over XMPP yet.");
             }
             // The connection's own business, handled where the connection is.
-            ClientCommand::Reconnect | ClientCommand::Disconnect { .. } => {}
+            ClientCommand::Reconnect
+            | ClientCommand::Disconnect { .. }
+            | ClientCommand::SetRoute(_) => {}
         }
         fx
     }

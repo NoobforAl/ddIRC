@@ -89,6 +89,7 @@ fn account(user: &str, password: &str, rooms: &[&str]) -> XmppConfig {
         nickname: None,
         extra_root_cert: Some(dev_cert()),
         proxy: None,
+        file_proxy: None,
     }
 }
 

@@ -507,6 +507,34 @@ pub struct ServerConfig {
     /// Dial through this proxy rather than connecting directly. There is no
     /// fallback: if it is set and unreachable, the connection fails.
     pub proxy: Option<ProxyConfig>,
+    /// The proxy for files when the server itself is dialled without one,
+    /// because it is on this machine and a proxy is in force everywhere else.
+    pub file_proxy: Option<ProxyConfig>,
+}
+
+/// Which way a connection leaves this machine, changed while it is running.
+#[derive(Debug, Clone)]
+pub enum ConnectionRoute {
+    /// Through `proxy`, or directly when it is null.
+    Open {
+        proxy: Option<ProxyConfig>,
+        file_proxy: Option<ProxyConfig>,
+    },
+    /// Close the connection and make no other until told otherwise. The reason
+    /// is shown to the user as the connection's status.
+    Hold { reason: String },
+}
+
+impl From<ConnectionRoute> for ddirc_core::api::types::Route {
+    fn from(route: ConnectionRoute) -> Self {
+        match route {
+            ConnectionRoute::Open { proxy, file_proxy } => Self::Open {
+                proxy: proxy.map(Into::into),
+                file_proxy: file_proxy.map(Into::into),
+            },
+            ConnectionRoute::Hold { reason } => Self::Hold { reason },
+        }
+    }
 }
 
 /// How to reach an XMPP account.
@@ -533,6 +561,9 @@ pub struct XmppConfig {
     /// Dial through this proxy rather than connecting directly. There is no
     /// fallback: if it is set and unreachable, the connection fails.
     pub proxy: Option<ProxyConfig>,
+    /// The proxy for files when the server itself is dialled without one,
+    /// because it is on this machine and a proxy is in force everywhere else.
+    pub file_proxy: Option<ProxyConfig>,
 }
 
 /// What a connection test found, when it worked.
@@ -906,6 +937,7 @@ impl From<ServerConfig> for types::ServerConfig {
             // talk the client into trusting an attacker's certificate.
             extra_root_cert: None,
             proxy: config.proxy.map(Into::into),
+            file_proxy: config.file_proxy.map(Into::into),
         }
     }
 }
@@ -922,6 +954,7 @@ impl From<XmppConfig> for ddirc_core::xmpp::config::XmppConfig {
             // Not exposed to Dart, for the reason it is not on `ServerConfig`.
             extra_root_cert: None,
             proxy: config.proxy.map(Into::into),
+            file_proxy: config.file_proxy.map(Into::into),
         }
     }
 }
