@@ -227,6 +227,10 @@ class ProxySettings extends ChangeNotifier {
   bool get torStarting =>
       _route == ProxyRoute.builtIn && (_tor?.running ?? false) && !_tor!.usable;
 
+  /// Tor is wanted and running, and this device has no network.
+  bool get torOffline =>
+      _route == ProxyRoute.builtIn && (_tor?.offline ?? false);
+
   /// Tor is wanted and could not be started.
   bool get torFailed =>
       _route == ProxyRoute.builtIn && waiting && _tor?.failure != null;

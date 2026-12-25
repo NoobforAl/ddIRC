@@ -70,8 +70,12 @@ void main() {
   });
 
   /// Open the editor over a real store, the way the app does.
-  Future<ProfileStore> open(WidgetTester tester, {Profile? profile}) async {
-    tester.view.physicalSize = const Size(1400, 1400);
+  Future<ProfileStore> open(
+    WidgetTester tester, {
+    Profile? profile,
+    Size size = const Size(1400, 1400),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
@@ -376,5 +380,24 @@ void main() {
 
       expect(await store.passwordFor('x'), 'stored-secret');
     });
+  });
+
+  testWidgets('on a phone, one button is left while the keyboard is up', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(360, 740));
+    expect(find.text('Save & connect'), findsOneWidget);
+    expect(find.text('Test connection'), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(find.text('Save & connect'), findsOneWidget);
+    expect(find.text('Test connection'), findsNothing);
+    expect(find.text('Save'), findsNothing);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    expect(find.text('Test connection'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
   });
 }

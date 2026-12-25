@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -276,6 +277,15 @@ class _SessionScreenState extends State<SessionScreen> {
         keys.isAltPressed ||
         keys.isMetaPressed) {
       return result;
+    }
+    // Sending, wherever the key is. A computer turns Enter into the box's
+    // action by itself; a keyboard on a phone put a line break in the message.
+    if (event is KeyDownEvent &&
+        !keys.isShiftPressed &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      unawaited(_submit());
+      return KeyEventResult.handled;
     }
     final done = switch (event.logicalKey) {
       LogicalKeyboardKey.tab => _completeNick(backwards: keys.isShiftPressed),
@@ -679,7 +689,13 @@ class _SessionScreenState extends State<SessionScreen> {
     // A rejected command is the user's own typing coming back at them, so it
     // is an error rather than a warning — but it still goes through the
     // classifier, because `submit` also relays failures from the core.
-    session.raiseNotice(error == null ? null : noticeForFailure(error));
+    // Something sent clears what the last attempt had to say, but not a notice
+    // still waiting for an answer: an invitation has nothing to do with it.
+    if (error != null) {
+      session.raiseNotice(noticeForFailure(error));
+    } else if (session.notice?.action == null) {
+      session.raiseNotice(null);
+    }
     // Keep the caret where the user is typing — losing focus after a command
     // means reaching for the mouse to say the next thing.
     _composerFocus.requestFocus();
@@ -2137,6 +2153,12 @@ class _RequestBar extends StatelessWidget {
 ///
 /// Enter picks the highlighted row instead of sending, because a bare command
 /// name with no argument is not a message the server would accept anyway.
+/// Whether there is sure to be a keyboard with arrows and an Escape on it.
+bool get _hasKeys => switch (defaultTargetPlatform) {
+  TargetPlatform.android || TargetPlatform.iOS => false,
+  _ => true,
+};
+
 class _CommandSuggestions extends StatelessWidget {
   const _CommandSuggestions({
     required this.commands,
@@ -2193,7 +2215,7 @@ class _CommandSuggestions extends StatelessWidget {
                 ),
               ),
             ),
-            if (!short)
+            if (!short && _hasKeys)
               Padding(
                 padding: EdgeInsets.fromLTRB(g, 4, g, 7),
                 child: Text(
@@ -2259,7 +2281,12 @@ class _SuggestionRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 7),
-            Flexible(
+            // Held to a share of the row rather than flexible, which would keep
+            // the room it does not use from the description.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.sizeOf(context).width * 0.35,
+              ),
               child: Text(
                 command.usage,
                 overflow: TextOverflow.ellipsis,

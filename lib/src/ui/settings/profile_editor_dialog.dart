@@ -1253,17 +1253,23 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
       return SettingsActions(children: [?delete, plainSave, test, save]);
     }
 
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           save,
-          const SizedBox(height: 8),
-          test,
-          const SizedBox(height: 8),
-          plainSave,
-          if (delete != null) ...[
+          // One button while the on-screen keyboard is up. All of them left a
+          // strip of the form two fields high, and put the field being typed
+          // in behind them. They are back as soon as the keyboard is gone.
+          if (!typing) ...[
+            const SizedBox(height: 8),
+            test,
+            const SizedBox(height: 8),
+            plainSave,
+          ],
+          if (delete != null && !typing) ...[
             const SizedBox(height: 12),
             const Divider(height: Tokens.hairline),
             const SizedBox(height: 12),

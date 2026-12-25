@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../model/people.dart';
@@ -258,6 +259,15 @@ class _MemberRow extends StatelessWidget {
           // removes Material's ripple, so feedback has to be painted here.
           color: t.surfaceHover.withValues(alpha: touch.wash),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          // Close together under a pointer, where more names on screen is worth
+          // more. A finger needs the height the platforms ask for: these were
+          // 20 on a phone, and the tap went to somebody else.
+          constraints: BoxConstraints(
+            minHeight: switch (defaultTargetPlatform) {
+              TargetPlatform.android || TargetPlatform.iOS => 48,
+              _ => 0,
+            },
+          ),
           child: Row(
             children: [
               // A fixed gutter keeps every nick left-aligned whether or not it

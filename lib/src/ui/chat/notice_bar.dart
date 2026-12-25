@@ -46,7 +46,10 @@ class NoticeBar extends StatelessWidget {
         ),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        // One line sits level with the buttons beside it; more start at the top.
+        crossAxisAlignment: notice.detail == null
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),

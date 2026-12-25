@@ -265,6 +265,10 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
   ) {
     final route = switch (proxies.route) {
       ProxyRoute.builtIn when proxies.torFailed => 'Built-in Tor (not running)',
+      // Before "starting", which would have somebody wait for something that
+      // is itself waiting. The welcome screen says it in the same words.
+      ProxyRoute.builtIn when proxies.torOffline =>
+        'Built-in Tor (waiting for the network)',
       ProxyRoute.builtIn when proxies.waiting || proxies.torStarting =>
         'Built-in Tor (starting)',
       ProxyRoute.builtIn => 'Built-in Tor',
@@ -595,10 +599,7 @@ class _AppSettingsDialogState extends State<AppSettingsDialog>
       // sits behind. Not shown on Linux: local_auth has no implementation
       // there, and a switch that could not do anything is worse than no
       // switch.
-      if (appLockSupportedOn(defaultTargetPlatform)) ...[
-        const AppLockSection(),
-        const SettingsRule(),
-      ],
+      if (appLockSupportedOn(defaultTargetPlatform)) const AppLockSection(),
       // The keys work on a phone with a keyboard too. Listed only where there
       // is sure to be one.
       if (switch (defaultTargetPlatform) {

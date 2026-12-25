@@ -87,6 +87,7 @@ void main() {
     ConversationStates.instance.resetForTest();
     Marks.instance.resetForTest();
     People.instance.resetForTest();
+    SentLines.instance.resetForTest();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
@@ -209,6 +210,32 @@ void main() {
     await tester.enterText(box(), 'zzz');
     await press(tester, LogicalKeyboardKey.tab);
     expect(typed(tester), 'zzz');
+  });
+
+  testWidgets('Enter sends, and with Shift it does not', (tester) async {
+    await open(tester);
+    await tester.enterText(box(), 'one line');
+    await press(tester, LogicalKeyboardKey.enter, shift: true);
+    expect(typed(tester), startsWith('one line'));
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(typed(tester), '');
+    expect(SentLines.instance.of('p1', '#one').last, 'one line');
+  });
+
+  testWidgets('an invitation is still there after saying something', (
+    tester,
+  ) async {
+    final session = (await open(tester)).active!
+      ..receiveForTesting(
+        const IrcEvent.invited(channel: '#secret', by: 'alice'),
+      );
+    await tester.pumpAndSettle();
+    await tester.enterText(box(), 'in a moment');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(typed(tester), '');
+    expect(session.notice?.message, 'alice invites you to #secret');
+    session.dismissNotice();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('Up brings back what was sent, and never over something typed', (

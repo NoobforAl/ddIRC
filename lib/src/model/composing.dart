@@ -2,6 +2,8 @@
 // was sent before. Kept out of the widget so that both can be checked without
 // one.
 
+import 'package:flutter/foundation.dart';
+
 import 'session.dart';
 
 /// What was sent in each conversation, for the Up key.
@@ -12,6 +14,9 @@ class SentLines {
   SentLines._();
 
   static final instance = SentLines._();
+
+  @visibleForTesting
+  void resetForTest() => _lines.clear();
 
   static const _most = 50;
 
