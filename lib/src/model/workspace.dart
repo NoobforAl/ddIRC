@@ -202,15 +202,44 @@ class Workspace extends ChangeNotifier {
       final password = profile.usesPassword
           ? await profiles.passwordFor(profile.id)
           : null;
+      // Everything else that has to be waited for, before the route is settled.
+      //
+      // The server password and NickServ password are read whatever the profile
+      // says - a missing key is just a fast null, and neither has a companion
+      // field to gate the read on the way SASL's account does. An XMPP account
+      // has neither, nor a persona, so for one none of it is read.
+      final irc = !profile.isXmpp;
+      final serverPassword = irc
+          ? await profiles.serverPasswordFor(profile.id)
+          : null;
+      final nickservPassword = irc
+          ? await profiles.nickservPasswordFor(profile.id)
+          : null;
+      // An identity's nick stands in for the one typed on the profile. Minted
+      // once and remembered per network, so a reconnect is the same handle;
+      // resolved here rather than on the profile because it lives in the
+      // store.
+      final personaNick = irc && profile.usesPersona
+          ? await Personas.instance.nickFor(profile.personaId!, profile.id)
+          : null;
+
       // Settled here, once, rather than inside the core: the choice between
       // the app-wide proxy and this server's own is the app's to make, and
       // the core is better off being handed an answer.
-      final builtIn = proxies.route == ProxyRoute.builtIn;
-      final proxy = await resolveProxy(profile, proxies, profiles);
-      // The same answer with the proxy for files in it. A hold is not one of
-      // the possible starts; it is applied below, once there is a connection to
-      // apply it to.
-      final route = await resolveRoute(profile, proxies, profiles);
+      //
+      // Last, and with nothing waited for between it and the dial. Reading the
+      // keychain takes a while, and a network whose route was settled before
+      // that dialled directly although Tor had been switched on by then.
+      final (builtIn, proxy, route) = await _whileUnchanged(
+        () async => (
+          proxies.route == ProxyRoute.builtIn,
+          await resolveProxy(profile, proxies, profiles),
+          // The same answer with the proxy for files in it. A hold is not one
+          // of the possible starts; it is applied below, once there is a
+          // connection to apply it to.
+          await resolveRoute(profile, proxies, profiles),
+        ),
+      );
       final fileProxy = route is ConnectionRoute_Open ? route.fileProxy : null;
       if (proxy != null) {
         AppLog.instance.debug(
@@ -222,9 +251,6 @@ class Workspace extends ChangeNotifier {
       final BigInt id;
       final ServerConfig config;
       if (profile.isXmpp) {
-        // An XMPP account has one password and no identity to hide behind, so
-        // none of what the IRC branch reads - a server password, NickServ, a
-        // persona - applies, and none of it is read.
         id = await core.connectXmpp(
           config: profile.toXmppConfig(
             password: password,
@@ -234,18 +260,6 @@ class Workspace extends ChangeNotifier {
         );
         config = profile.toDisplayConfig(proxy: proxy, fileProxy: fileProxy);
       } else {
-        // The server password and NickServ password are read unconditionally -
-        // a missing key is just a fast null, and neither has a companion field
-        // to gate the read on the way SASL's account does.
-        final serverPassword = await profiles.serverPasswordFor(profile.id);
-        final nickservPassword = await profiles.nickservPasswordFor(profile.id);
-        // An identity's nick stands in for the one typed on the profile. Minted
-        // once and remembered per network, so a reconnect is the same handle;
-        // resolved here rather than on the profile because it lives in the
-        // store.
-        final personaNick = profile.usesPersona
-            ? await Personas.instance.nickFor(profile.personaId!, profile.id)
-            : null;
         config = profile.toConfig(
           saslPassword: password,
           serverPassword: serverPassword,
@@ -344,6 +358,7 @@ class Workspace extends ChangeNotifier {
   /// Gathered rather than acted on one by one: Tor reports its progress through
   /// the same listener, dozens of times while it starts.
   void _routesChanged() {
+    _changes++;
     if (_routesDirty || _closed) return;
     _routesDirty = true;
     scheduleMicrotask(() {
@@ -352,6 +367,22 @@ class Workspace extends ChangeNotifier {
         unawaited(_reroute(id));
       }
     });
+  }
+
+  /// How often the proxy settings have changed.
+  int _changes = 0;
+
+  /// Do [work] again for as long as the settings change under it.
+  ///
+  /// Finding a route reads the keychain, and an answer the settings have moved
+  /// on from is not a slightly old one: it can be a direct connection from
+  /// before Tor was switched on.
+  Future<T> _whileUnchanged<T>(Future<T> Function() work) async {
+    while (true) {
+      final before = _changes;
+      final answer = await work();
+      if (before == _changes) return answer;
+    }
   }
 
   /// Bring one live connection into line with the settings.
@@ -380,11 +411,18 @@ class Workspace extends ChangeNotifier {
     if (session == null || _routed[profileId] != routed) return;
     // Read again: it may have been edited since it was connected. The app's own
     // server is not always in the store, hence the one it was connected with.
-    final profile = profiles.byId(profileId) ?? routed.profile;
-    final builtIn = proxies.route == ProxyRoute.builtIn;
-    if (builtIn) routed.viaTor = true;
-
-    var route = await resolveRoute(profile, proxies, profiles);
+    //
+    // Except for the host. The connection is to the one it was made to, and
+    // going by the edited one let a network be taken for a server on this
+    // machine, which needs no proxy, while it was still talking to another.
+    final profile = (profiles.byId(profileId) ?? routed.profile).copyWith(
+      host: routed.profile.host,
+    );
+    var (builtIn, route) = await _whileUnchanged(() async {
+      final builtIn = proxies.route == ProxyRoute.builtIn;
+      if (builtIn) routed.viaTor = true;
+      return (builtIn, await resolveRoute(profile, proxies, profiles));
+    });
     // Closed in the meantime.
     if (_routed[profileId] != routed) return;
 

@@ -394,8 +394,8 @@ Future<core.ProxyConfig?> resolveProxy(
 /// Which way a network should go now, for a connection that may already be up.
 ///
 /// [resolveProxy] with the answers it cannot give: "not yet" and "not at all"
-/// are [core.ConnectionRoute_Hold], so that a live connection can be told either. Adds the
-/// proxy for files, which is not always the connection's own.
+/// are [core.ConnectionRoute_Hold], so that a live connection can be told
+/// either. Adds the proxy for files, which is not always the connection's own.
 Future<core.ConnectionRoute> resolveRoute(
   Profile profile,
   ProxySettings settings,

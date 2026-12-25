@@ -24,6 +24,9 @@ class _FakeCore implements RustLibApi {
   int retries = 0;
   bool refuse = false;
 
+  /// Something to happen while the keychain is being read.
+  void Function()? whileReading;
+
   @override
   Future<BigInt> crateApiClientConnect({required ServerConfig config}) async {
     configs.add(config);
@@ -76,6 +79,7 @@ void main() {
   final core = _FakeCore();
   late TorSettings tor;
   late ProxySettings proxies;
+  late ProfileStore profiles;
   late Workspace workspace;
 
   setUpAll(() => RustLib.initMock(api: core));
@@ -85,15 +89,21 @@ void main() {
     core.routes.clear();
     core.retries = 0;
     core.refuse = false;
+    core.whileReading = null;
     SharedPreferences.setMockInitialValues({});
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      _keychain,
-      (call) async => null,
-    );
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(_keychain, (
+      call,
+    ) async {
+      final meanwhile = core.whileReading;
+      core.whileReading = null;
+      meanwhile?.call();
+      return null;
+    });
     tor = await TorSettings.load();
     proxies = await ProxySettings.load(tor: tor);
+    profiles = await ProfileStore.load();
     workspace = Workspace(
-      profiles: await ProfileStore.load(),
+      profiles: profiles,
       settings: await AppSettings.load(),
       proxies: proxies,
     );
@@ -243,6 +253,32 @@ void main() {
       expect(workspace.failureFor('p1'), isNotNull);
     },
   );
+
+  test(
+    'editing the host does not make a live connection a local one',
+    () async {
+      await proxies.save(enabled: true, endpoint: _mine);
+      await profiles.save(_network());
+      await workspace.connect(_network());
+      // The connection is still to the old host, wherever the next one goes.
+      await profiles.save(_network(host: 'localhost'));
+      await proxies.save(
+        enabled: true,
+        endpoint: const ProxyEndpoint(host: 'proxy.example.org', port: 1081),
+      );
+      await settle();
+      expect(portOf(core.routes.last), 1081);
+    },
+  );
+
+  test('Tor switched on while connecting is not too late', () async {
+    core.whileReading = () {
+      tor.runningForTesting(9999, ready: true);
+      unawaited(proxies.useBuiltIn(true));
+    };
+    await workspace.connect(_network());
+    expect(core.configs.single.proxy?.port, 9999);
+  });
 
   test('changes in quick succession end where the settings do', () async {
     await workspace.connect(_network());
