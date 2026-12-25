@@ -158,6 +158,12 @@ List<ImportedNetwork> parseIrcConfig(String source) {
     final map = _plain(entry, budget, 0)! as Map<String, Object?>;
     final profile = Profile.fromJson({...map, 'id': ProfileStore.newId()});
     if (profile == null) continue;
+    // It says to use a proxy of its own and does not say which. Added, it would
+    // be a network that can never connect; guessed at, one that connects
+    // directly when the file asked it not to.
+    if (profile.proxyMode == ProxyMode.custom && profile.proxy == null) {
+      continue;
+    }
     imported.add(
       ImportedNetwork(
         profile: profile,
@@ -189,7 +195,8 @@ List<ImportedNetwork> parseIrcConfig(String source) {
   if (imported.isEmpty) {
     throw const FormatException(
       'Every network in this file was missing something. Each one needs a '
-      'host, a nickname, and a port written as a plain number.',
+      'host, a nickname, and a port written as a plain number, and one with '
+      'a proxy of its own needs that proxy\'s host and port.',
     );
   }
   return List.unmodifiable(imported);
