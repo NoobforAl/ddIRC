@@ -501,8 +501,9 @@ class _ProfileEditorDialogState extends State<ProfileEditorDialog> {
         _saved = true;
         _testFailed = true;
         _testNote =
-            'Saved, but this device would not store the password. Save again '
-            'to retry, or close this and type it when it is needed.';
+            'Saved, but this device would not store or clear a password. An old '
+            'one will not be used, but may still be on the device. Save again '
+            'to retry.';
       });
       return;
     }

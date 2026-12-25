@@ -89,6 +89,47 @@ void main() {
       expect((await ProfileStore.load()).byId('a'), isNotNull);
     });
 
+    test('an old password is not read once its replacement began', () async {
+      final store = await ProfileStore.load();
+      await store.save(_profile('a'), serverPassword: 'old');
+      expect(await store.serverPasswordFor('a'), 'old');
+
+      stuck = Completer<void>();
+      final saving = store.save(_profile('a'), serverPassword: 'new');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // Closed here: the profile is the new one, the keychain has the old word.
+      final reopened = await ProfileStore.load();
+      final held = stuck!;
+      stuck = null;
+      expect(fakeKeychain.values, contains('old'));
+      expect(await reopened.serverPasswordFor('a'), isNull);
+
+      held.complete();
+      expect(await saving, isTrue);
+      expect(await store.serverPasswordFor('a'), 'new');
+      expect(await (await ProfileStore.load()).serverPasswordFor('a'), 'new');
+    });
+
+    test(
+      'a password that would not be cleared is said, and not used',
+      () async {
+        final store = await ProfileStore.load();
+        await store.save(_profile('a'), serverPassword: 'old');
+        broken = true;
+        expect(await store.save(_profile('a'), serverPassword: ''), isFalse);
+        broken = false;
+        expect(await store.serverPasswordFor('a'), isNull);
+        expect(
+          await (await ProfileStore.load()).serverPasswordFor('a'),
+          isNull,
+        );
+
+        // And the next save clears it, without being asked to again.
+        expect(await store.save(_profile('a')), isTrue);
+        expect(fakeKeychain, isEmpty);
+      },
+    );
+
     test('a new network with no password asks the keychain nothing', () async {
       final store = await ProfileStore.load();
       expect(await store.save(_profile('a'), password: ''), isTrue);

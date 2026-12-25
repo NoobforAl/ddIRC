@@ -389,6 +389,18 @@ class ProfileStore extends ChangeNotifier {
   static const _serverPassPrefix = 'server-pass.';
   static const _nickservPrefix = 'nickserv.';
 
+  /// The names, never the values, of secrets in [_unsettled].
+  static const _kUnsettled = 'profiles.unsettledSecrets';
+
+  /// Stored secrets that were to be replaced or cleared, until the keychain has
+  /// said that it was done.
+  ///
+  /// The profile and its secrets live in two places that cannot be written as
+  /// one. If the app is closed in between, or the keychain refuses, the old
+  /// password is still there beside what may be a new server. One named here is
+  /// not read, so it is never sent to a server it was not given for.
+  final Set<String> _unsettled = {};
+
   final SharedPreferences? _prefs;
   final FlutterSecureStorage _secrets;
 
@@ -410,6 +422,7 @@ class ProfileStore extends ChangeNotifier {
   }
 
   void _read() {
+    _unsettled.addAll(_prefs?.getStringList(_kUnsettled) ?? const []);
     final raw = _prefs?.getString(_kProfiles);
     if (raw == null) return;
     try {
@@ -432,6 +445,10 @@ class ProfileStore extends ChangeNotifier {
     );
   }
 
+  Future<void> _writeUnsettled() async {
+    await _prefs?.setStringList(_kUnsettled, _unsettled.toList());
+  }
+
   Profile? byId(String id) {
     for (final profile in _profiles) {
       if (profile.id == id) return profile;
@@ -450,9 +467,10 @@ class ProfileStore extends ChangeNotifier {
   /// passphrase, and an app that was closed meanwhile came back without the
   /// network at all.
   ///
-  /// Answers whether every secret given was stored. The profile is saved either
-  /// way, and whoever asked has to say so: a password that silently was not kept
-  /// is a login that fails later for no visible reason.
+  /// Answers whether every secret was stored, or cleared, as asked. The profile
+  /// is saved either way, and whoever asked has to say so: a password that
+  /// silently was not kept is a login that fails later for no visible reason,
+  /// and one that was not cleared is still on the device.
   Future<bool> save(
     Profile profile, {
     String? password,
@@ -461,19 +479,13 @@ class ProfileStore extends ChangeNotifier {
     String? nickservPassword,
   }) async {
     final index = _profiles.indexWhere((p) => p.id == profile.id);
-    if (index == -1) {
-      _profiles = [..._profiles, profile];
-    } else {
-      _profiles = [..._profiles]..[index] = profile;
-    }
-    notifyListeners();
-    await _write();
-
     // Nothing is stored under an id that did not exist until now, so there is
     // nothing to clear. Not worth asking a keychain that may be locked.
     final isNew = index == -1;
-    var kept = true;
-    for (final (prefix, value) in [
+    final before = isNew ? null : _profiles[index];
+
+    final changes = <({String prefix, String value, bool expected})>[];
+    for (final (prefix, given, usable, wasUsed) in [
       // A profile with nothing that can use a password - an IRC network with no
       // SASL account - cannot use one; drop any that a previous configuration
       // left behind rather than keeping an orphan. The same goes for a proxy
@@ -481,15 +493,58 @@ class ProfileStore extends ChangeNotifier {
       // server password and NickServ password have no such companion field to
       // check against — each stands on its own — so there is nothing to
       // auto-clear for either.
-      (_secretPrefix, profile.usesPassword ? password : ''),
-      (_proxySecretPrefix, profile.usesProxyAuth ? proxyPassword : ''),
-      (_serverPassPrefix, serverPassword),
-      (_nickservPrefix, nickservPassword),
+      (
+        _secretPrefix,
+        password,
+        profile.usesPassword,
+        before?.usesPassword ?? false,
+      ),
+      (
+        _proxySecretPrefix,
+        proxyPassword,
+        profile.usesProxyAuth,
+        before?.usesProxyAuth ?? false,
+      ),
+      (_serverPassPrefix, serverPassword, true, false),
+      (_nickservPrefix, nickservPassword, true, false),
     ]) {
+      // One that could not be cleared last time is tried again.
+      final left = _unsettled.contains('$prefix${profile.id}');
+      final value = usable ? given ?? (left ? '' : null) : '';
       if (value == null || (isNew && value.isEmpty)) continue;
-      final done = await _writeSecret(prefix, profile.id, value);
-      if (value.isNotEmpty && !done) kept = false;
+      changes.add((
+        prefix: prefix,
+        value: value,
+        // Whether failing is worth a word. A device with no keychain fails to
+        // clear what was never there on every save.
+        expected: given != null || wasUsed,
+      ));
     }
+
+    // Before the profile, in memory and on disk both.
+    if (!isNew) {
+      _unsettled.addAll(changes.map((c) => '${c.prefix}${profile.id}'));
+    }
+    final marked = isNew ? Future<void>.value() : _writeUnsettled();
+    if (index == -1) {
+      _profiles = [..._profiles, profile];
+    } else {
+      _profiles = [..._profiles]..[index] = profile;
+    }
+    notifyListeners();
+    await marked;
+    await _write();
+
+    var kept = true;
+    for (final change in changes) {
+      final done = await _writeSecret(change.prefix, profile.id, change.value);
+      if (done) {
+        _unsettled.remove('${change.prefix}${profile.id}');
+      } else if (change.expected) {
+        kept = false;
+      }
+    }
+    if (!isNew) await _writeUnsettled();
     return kept;
   }
 
@@ -519,6 +574,7 @@ class ProfileStore extends ChangeNotifier {
       _readSecret(_nickservPrefix, id);
 
   Future<String?> _readSecret(String prefix, String id) async {
+    if (_unsettled.contains('$prefix$id')) return null;
     try {
       return await _secrets.read(key: '$prefix$id');
     } catch (e) {
