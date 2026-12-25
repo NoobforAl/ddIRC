@@ -294,18 +294,14 @@ async fn reply(inbound: &mut TcpStream, code: u8) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn credentials() -> Credentials {
-        Credentials {
-            username: "ddirc".to_owned(),
-            password: "right".to_owned(),
-        }
-    }
-
-    /// A listener whose way out is an in-memory pipe that echoes.
-    async fn echoing() -> (u16, tokio::task::JoinHandle<()>) {
+    /// A listener whose way out is an in-memory pipe that echoes, and the password
+    /// it was given: made up for it, as the app does, not written here.
+    async fn echoing() -> (u16, String, tokio::task::JoinHandle<()>) {
+        let credentials = Credentials::random().unwrap();
+        let password = credentials.password.clone();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let serving = tokio::spawn(serve_with(listener, credentials(), |_, _| async {
+        let serving = tokio::spawn(serve_with(listener, credentials, |_, _| async {
             let (near, mut far) = tokio::io::duplex(64);
             tokio::spawn(async move {
                 let mut byte = [0u8; 1];
@@ -317,7 +313,7 @@ mod tests {
             });
             Some(near)
         }));
-        (port, serving)
+        (port, password, serving)
     }
 
     /// Greet and authenticate, returning what the listener said to the password.
@@ -338,8 +334,8 @@ mod tests {
         (socket, answer[1])
     }
 
-    async fn tunnel(port: u16) -> TcpStream {
-        let (mut socket, answer) = log_in(port, "right").await;
+    async fn tunnel(port: u16, password: &str) -> TcpStream {
+        let (mut socket, answer) = log_in(port, password).await;
         assert_eq!(answer, USER_PASS_OK);
         let mut asked = vec![VERSION, CMD_CONNECT, 0, ATYP_DOMAIN, 11];
         asked.extend(b"example.org");
@@ -366,29 +362,30 @@ mod tests {
 
     #[tokio::test]
     async fn stopping_the_listener_cuts_the_connections_it_carried() {
-        let (port, serving) = echoing().await;
-        let mut socket = tunnel(port).await;
+        let (port, password, serving) = echoing().await;
+        let mut socket = tunnel(port, &password).await;
         serving.abort();
         assert!(is_cut(&mut socket).await, "Tor is off and this is still up");
     }
 
     #[tokio::test]
     async fn one_connection_ending_leaves_the_others_and_the_listener() {
-        let (port, _serving) = echoing().await;
-        let first = tunnel(port).await;
-        let mut second = tunnel(port).await;
+        let (port, password, _serving) = echoing().await;
+        let first = tunnel(port, &password).await;
+        let mut second = tunnel(port, &password).await;
         drop(first);
         second.write_all(b"y").await.unwrap();
         let mut byte = [0u8; 1];
         second.read_exact(&mut byte).await.unwrap();
         assert_eq!(&byte, b"y");
-        tunnel(port).await;
+        tunnel(port, &password).await;
     }
 
     #[tokio::test]
     async fn another_program_on_this_machine_is_turned_away() {
-        let (port, _serving) = echoing().await;
-        let (mut socket, answer) = log_in(port, "wrong").await;
+        let (port, _password, _serving) = echoing().await;
+        let another = Credentials::random().unwrap().password;
+        let (mut socket, answer) = log_in(port, &another).await;
         assert_ne!(answer, USER_PASS_OK);
         assert!(is_cut(&mut socket).await);
 
@@ -404,7 +401,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_client_that_never_asks_for_anything_is_dropped() {
-        let (port, _serving) = echoing().await;
+        let (port, _password, _serving) = echoing().await;
         let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();
