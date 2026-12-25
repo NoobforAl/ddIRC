@@ -274,6 +274,12 @@ void main() {
     expect(find.textContaining('extra program'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), _bridge);
+    await tester.pump();
+    expect(
+      find.textContaining('extra program'),
+      findsNothing,
+      reason: 'it was about the line before',
+    );
     await tester.tap(find.text('Save bridges'));
     await tester.pumpAndSettle();
     expect(tor.usesBridges, isTrue);

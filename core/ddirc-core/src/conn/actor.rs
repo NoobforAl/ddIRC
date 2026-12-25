@@ -1548,7 +1548,13 @@ impl Actor {
                     .last()
                     .cloned()
                     .unwrap_or_else(|| format!("{response:?}"));
-                let message = format::strip(&message);
+                let message = if *response == Response::ERR_BADCHANNELKEY {
+                    // Servers say "Cannot join channel (+k)", which tells nobody
+                    // what to do about it.
+                    "This channel needs its password: /join #channel password".to_owned()
+                } else {
+                    format::strip(&message)
+                };
                 // Which channel, when it is about one: "Cannot join channel (+k)"
                 // says nothing to somebody whose reconnect just asked for twelve.
                 let message = match args.get(1) {
@@ -4608,7 +4614,12 @@ mod tests {
         feed(
             &mut actor,
             &mut outgoing,
-            ":srv 475 ddirc #shut :Cannot join channel (+k)",
+            ":srv 473 ddirc #shut :Cannot join channel (+i)",
+        );
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 475 ddirc #locked :Cannot join channel (+k)",
         );
         feed(
             &mut actor,
@@ -4627,7 +4638,13 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(errors, vec!["#shut: Cannot join channel (+k)"]);
+        assert_eq!(
+            errors,
+            vec![
+                "#shut: Cannot join channel (+i)",
+                "#locked: This channel needs its password: /join #channel password",
+            ]
+        );
     }
 
     #[test]

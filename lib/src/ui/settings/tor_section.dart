@@ -139,6 +139,7 @@ class _BridgesState extends State<_Bridges> {
   @override
   void initState() {
     super.initState();
+    _lines.addListener(_edited);
     if (widget.tor.usesBridges) unawaited(_fill());
   }
 
@@ -146,6 +147,16 @@ class _BridgesState extends State<_Bridges> {
   void dispose() {
     _lines.dispose();
     super.dispose();
+  }
+
+  /// What was refused, so that what is wrong with it is not said of a line typed
+  /// after it.
+  String? _refused;
+
+  void _edited() {
+    if (_error != null && _lines.text != _refused) {
+      setState(() => _error = null);
+    }
   }
 
   Future<void> _fill() async {
@@ -177,6 +188,7 @@ class _BridgesState extends State<_Bridges> {
     setState(() {
       _busy = false;
       _error = error;
+      _refused = _lines.text;
       if (error != null) _attempt++;
     });
   }
