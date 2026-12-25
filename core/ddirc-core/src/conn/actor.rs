@@ -536,8 +536,6 @@ struct Transfers {
     offers: HashMap<u64, PendingOffer>,
     /// Running, and how to stop each one.
     running: HashMap<u64, mpsc::Sender<()>>,
-    /// Where each running download is being written.
-    writing: HashMap<u64, PathBuf>,
     /// Downloads that have asked the sender to carry on from a partial file and
     /// are waiting to hear whether it will. Keyed by who they asked and the
     /// port of the offer, because that pair is all a `DCC ACCEPT` names — and
@@ -584,23 +582,6 @@ struct PendingOffer {
 }
 
 impl Transfers {
-    /// Whether a download that is still running is writing to `path`.
-    ///
-    /// Two at once would write into the same partial file, and what came out
-    /// would be neither. Whoever offers the same name twice decides nothing
-    /// here: the second is refused and the first goes on. Compared without case,
-    /// because on most of the systems this runs on the two are one file.
-    fn is_writing(&mut self, path: &std::path::Path) -> bool {
-        // The task holds the other end of its cancel channel until it is done.
-        self.running.retain(|_, cancel| !cancel.is_closed());
-        let running = &self.running;
-        self.writing.retain(|id, _| running.contains_key(id));
-        let name = path.to_string_lossy().to_lowercase();
-        self.writing
-            .values()
-            .any(|taken| taken.to_string_lossy().to_lowercase() == name)
-    }
-
     fn next(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1);
         self.next_id
@@ -1097,16 +1078,13 @@ impl Actor {
                         self.client_tags = sasl.granted("message-tags");
                     }
 
-                    // Only what somebody said counts against the flood limit.
-                    //
-                    // The rest is who is here and what is so, and it has to be
-                    // applied in full: after a netsplit it is hundreds of lines
-                    // at once, and discarding some left people in the list who
-                    // had gone and out of it who were there, until the next
-                    // reconnect. None of it can grow without bound - rosters are
-                    // capped, and what reaches the UI goes through a bounded
-                    // queue.
-                    if is_metered(&message.command) && !self.recv_limiter.admit(Instant::now()) {
+                    // Who is here and what is so does not count against the flood
+                    // limit. After a netsplit it is hundreds of lines at once,
+                    // and discarding some left people in the list who had gone
+                    // and out of it who were there, until the next reconnect.
+                    if !is_state(&message.command, self.listing.is_some())
+                        && !self.recv_limiter.admit(Instant::now())
+                    {
                         continue;
                     }
 
@@ -1499,6 +1477,9 @@ impl Actor {
             // 332: <nick> <channel> :<topic>
             Irc::Response(Response::RPL_TOPIC, args) => {
                 if let (Some(channel), Some(topic)) = (args.get(1), args.get(2)) {
+                    if self.session.channel(channel).is_none() {
+                        return;
+                    }
                     self.session.on_topic(channel, topic);
                     let (channel, topic) = (channel.clone(), format::strip(topic));
                     self.emit(IrcEvent::TopicChanged {
@@ -1560,7 +1541,8 @@ impl Actor {
                 });
             }
 
-            Irc::TOPIC(channel, Some(topic)) => {
+            // Only for a channel we are in; see `is_state`.
+            Irc::TOPIC(channel, Some(topic)) if self.session.channel(channel).is_some() => {
                 self.session.on_topic(channel, topic);
                 self.emit(IrcEvent::TopicChanged {
                     channel: channel.clone(),
@@ -1875,9 +1857,11 @@ impl Actor {
             // 319: <me> <nick> :<channels> — may arrive more than once.
             Response::RPL_WHOISCHANNELS => {
                 if let Some(list) = args.get(2) {
+                    // As many as anybody could be in, however long it goes on.
+                    let room = MAX_REMEMBERED_CHANNELS.saturating_sub(whois.channels.len());
                     whois
                         .channels
-                        .extend(list.split_whitespace().map(str::to_owned));
+                        .extend(list.split_whitespace().take(room).map(str::to_owned));
                 }
             }
             // 301: <me> <nick> :<away message>
@@ -2101,16 +2085,15 @@ impl Actor {
         }
 
         let path = std::path::Path::new(&directory).join(&pending.offer.filename);
-        if self.transfers.is_writing(&path) {
+        let Some(claim) = transfer::claim(&path) else {
             let filename = pending.offer.filename;
             let taken = TransferError::AlreadyDownloading(filename.clone());
             self.emit(ended(id, pending.channel, filename, Err(taken)));
             return;
-        }
+        };
 
         let (cancel_tx, mut cancel_rx) = mpsc::channel(1);
         self.transfers.running.insert(id, cancel_tx);
-        self.transfers.writing.insert(id, path);
 
         let events = self.events.clone();
         let channel = pending.channel;
@@ -2127,6 +2110,8 @@ impl Actor {
             .await;
 
         tokio::spawn(async move {
+            // Held until the file is finished with, however that comes about.
+            let _claim = claim;
             let started = IrcEvent::FileTransferStarted {
                 id,
                 channel: channel.clone(),
@@ -2733,13 +2718,38 @@ fn parse_server_time(value: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
 }
 
-/// Whether a line is something somebody sent, and so counts as a flood when there
-/// is too much of it.
-fn is_metered(command: &Irc) -> bool {
-    matches!(
-        command,
-        Irc::PRIVMSG(..) | Irc::NOTICE(..) | Irc::INVITE(..)
-    )
+/// Whether a line says who is where or what is so, and so has to be applied
+/// however many of them come at once. Everything else is subject to the flood
+/// limit.
+///
+/// Named one by one because each has to be safe to let through: it changes
+/// something with a cap of its own, or nothing when it is about a channel we
+/// are not in. `listing` is whether we have asked for the channel list, which is
+/// as long as the network is large; unasked for, it is noise.
+fn is_state(command: &Irc, listing: bool) -> bool {
+    match command {
+        Irc::JOIN(..)
+        | Irc::PART(..)
+        | Irc::QUIT(..)
+        | Irc::NICK(..)
+        | Irc::KICK(..)
+        | Irc::AWAY(..)
+        | Irc::TOPIC(..)
+        | Irc::ChannelMODE(..)
+        | Irc::Response(
+            Response::RPL_WELCOME
+            | Response::RPL_ISUPPORT
+            | Response::RPL_NAMREPLY
+            | Response::RPL_ENDOFNAMES
+            | Response::RPL_TOPIC,
+            _,
+        ) => true,
+        Irc::Response(Response::RPL_LISTSTART | Response::RPL_LIST | Response::RPL_LISTEND, _) => {
+            listing
+        }
+        Irc::Raw(command, _) => command.eq_ignore_ascii_case("MODE"),
+        _ => false,
+    }
 }
 
 /// The server's words for turning a nick down, if that is what this is.
@@ -4274,11 +4284,9 @@ mod tests {
     }
 
     #[test]
-    fn only_what_people_say_counts_as_a_flood() {
-        let metered = |raw: &str| is_metered(&raw.parse::<Message>().unwrap().command);
-        assert!(metered(":a!b@c PRIVMSG #x :hi"));
-        assert!(metered(":a!b@c NOTICE #x :hi"));
-        for state in [
+    fn who_is_where_is_not_a_flood_and_all_else_can_be() {
+        let state = |raw: &str| is_state(&raw.parse::<Message>().unwrap().command, false);
+        for line in [
             ":a!b@c QUIT :*.net *.split",
             ":a!b@c JOIN #x",
             ":a!b@c PART #x",
@@ -4287,8 +4295,57 @@ mod tests {
             ":a!b@c MODE #x +o d",
             ":srv 353 me = #x :a b",
         ] {
-            assert!(!metered(state), "{state}");
+            assert!(state(line), "{line}");
         }
+        for line in [
+            ":a!b@c PRIVMSG #x :hi",
+            ":a!b@c NOTICE #x :hi",
+            ":srv 404 me #x :Cannot send to channel",
+            ":srv 319 me bob :#a #b #c",
+            ":srv 322 me #a 1 :t",
+            ":srv 999 me :whatever",
+        ] {
+            assert!(!state(line), "{line}");
+        }
+        let list = ":srv 322 me #a 1 :t".parse::<Message>().unwrap();
+        assert!(is_state(&list.command, true), "asked for");
+    }
+
+    #[test]
+    fn a_topic_for_a_channel_we_are_not_in_is_nothing() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        // Each would otherwise open a conversation, without limit.
+        feed(&mut actor, &mut outgoing, ":a!b@c TOPIC #elsewhere :hello");
+        feed(
+            &mut actor,
+            &mut outgoing,
+            ":srv 332 ddirc #elsewhere :hello",
+        );
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn a_whois_answer_has_an_end() {
+        let (mut actor, mut rx, mut outgoing) = actor(&[]);
+        actor.queue(
+            &mut outgoing,
+            ClientCommand::Whois {
+                nick: "bob".to_owned(),
+            },
+        );
+        for n in 0..1000 {
+            feed(
+                &mut actor,
+                &mut outgoing,
+                &format!(":srv 319 ddirc bob :#a{n} #b{n}"),
+            );
+        }
+        feed(&mut actor, &mut outgoing, ":srv 318 ddirc bob :End");
+        let channels = drain(&mut rx).into_iter().find_map(|e| match e {
+            IrcEvent::Whois(whois) => Some(whois.channels.len()),
+            _ => None,
+        });
+        assert_eq!(channels, Some(MAX_REMEMBERED_CHANNELS));
     }
 
     #[test]

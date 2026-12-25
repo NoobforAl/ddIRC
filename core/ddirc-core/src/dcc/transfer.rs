@@ -46,13 +46,14 @@
 //! there is none on the IRC path: a proxy that cannot be reached is a transfer
 //! that fails.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::io;
 use std::io::SeekFrom;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::fs::{File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter};
@@ -558,6 +559,39 @@ pub async fn serve_by_dialling(
     // From the start: resuming a reverse transfer is not supported, so there is
     // nobody who could have asked to begin anywhere else.
     send_from(stream, path, 0, &progress, cancel).await
+}
+
+/// The files being downloaded to right now, by any connection.
+static CLAIMED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The sole right to write one file, for as long as this is held.
+pub struct Claim(String);
+
+/// Take the sole right to write to `path`, or nothing if a download has it.
+///
+/// Two at once would write into the same partial file, and what came out would
+/// be neither. For the whole app and not for one connection, because every
+/// network saves into the same folder. Compared without case, because on most of
+/// the systems this runs on that is one file.
+pub fn claim(path: &Path) -> Option<Claim> {
+    let name = path.to_string_lossy().to_lowercase();
+    let mut claimed = CLAIMED.lock().unwrap_or_else(PoisonError::into_inner);
+    // Not `then_some`, which makes the claim before asking whether it is wanted.
+    // Dropping that one gives up the first holder's, and waits for this lock.
+    if claimed.insert(name.clone()) {
+        Some(Claim(name))
+    } else {
+        None
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        CLAIMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
 }
 
 /// Do something that may take a while, unless told to stop first.
@@ -1801,6 +1835,17 @@ size=5000
 
     /// A directory of our own, removed when the test process ends. Avoids a
     /// dev-dependency for something this small.
+    #[test]
+    fn one_file_is_written_by_one_download_at_a_time() {
+        let path = Path::new("/downloads/One-At-A-Time.bin");
+        let first = claim(path).expect("free");
+        assert!(claim(path).is_none());
+        assert!(claim(Path::new("/downloads/one-at-a-time.BIN")).is_none());
+        assert!(claim(Path::new("/downloads/another.bin")).is_some());
+        drop(first);
+        assert!(claim(path).is_some());
+    }
+
     /// Stop something shortly after it starts, and say how it ended.
     async fn cancelled_soon<T>(
         work: impl AsyncFnOnce(&mut mpsc::Receiver<()>) -> Result<T, TransferError>,
