@@ -9,6 +9,9 @@
 //! talks to; none is shipped with this app. A line for one is refused by name,
 //! with the reason, rather than with a parse error.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+
 use arti_client::config::{BoolOrAuto, BridgeConfigBuilder, TorClientConfigBuilder};
 
 /// More than anybody has. Tor's own bridge service hands out two or three at a
@@ -102,6 +105,55 @@ fn transport(line: &str) -> Option<String> {
     (named && words.next().is_some_and(|next| next.contains(':'))).then(|| word.to_owned())
 }
 
+/// What a folder belonging to one set of bridges is called, before its number.
+const HOME: &str = "bridged-";
+
+/// Where under `tor` to keep what arti writes.
+///
+/// Arti notes the bridges it uses in its state and their descriptors in its
+/// cache, in the clear. It has to have those while they are in use. Left in the
+/// one folder, though, a bridge somebody had stopped using would stay written
+/// down for good, so each set gets a folder of its own, for [`clear_others`] to
+/// remove.
+pub(crate) fn home(tor: &Path, bridges: Option<&[String]>) -> PathBuf {
+    let Some(lines) = bridges else {
+        return tor.to_path_buf();
+    };
+    let mut hasher = DefaultHasher::new();
+    lines.hash(&mut hasher);
+    tor.join(format!("{HOME}{:016x}", hasher.finish()))
+}
+
+/// Remove what was kept for any bridges but those whose [`home`] is `mine`.
+/// Returns whether nothing is left.
+///
+/// Done at every start rather than when the setting changes, so that a removal
+/// that failed or was interrupted is made good by the next one.
+pub(crate) fn clear_others(tor: &Path, mine: &Path) -> bool {
+    let mut clear = true;
+    for entry in std::fs::read_dir(tor).into_iter().flatten().flatten() {
+        let theirs = entry.file_name().to_string_lossy().starts_with(HOME);
+        if theirs && entry.path() != mine {
+            clear &= std::fs::remove_dir_all(entry.path()).is_ok();
+        }
+    }
+    clear
+}
+
+/// [`clear_others`], until it has worked. A Tor that was stopped a moment ago can
+/// still have its files open, and Windows does not delete an open file.
+pub(crate) async fn keep_clearing_others(tor: PathBuf, mine: PathBuf) {
+    for _ in 0..30 {
+        if clear_others(&tor, &mine) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    tracing::warn!(
+        "tor: what was kept for earlier bridges is still there; the next start tries again"
+    );
+}
+
 /// Make `config` use `lines` and nothing else to get into Tor.
 ///
 /// Set outright rather than left on "automatic", under which a list that had
@@ -173,6 +225,29 @@ mod tests {
         assert_eq!(parse(" \n# none\n"), Err(BridgeError::None));
         let mut config = TorClientConfigBuilder::default();
         assert_eq!(apply(&mut config, &[]), Err(BridgeError::None));
+    }
+
+    #[test]
+    fn what_was_kept_for_other_bridges_is_cleared_away() {
+        let tor = std::env::temp_dir().join("ddirc-tor-test-homes");
+        let _ = std::fs::remove_dir_all(&tor);
+        let public = tor.join("state");
+        std::fs::create_dir_all(&public).expect("a folder");
+
+        let first = home(&tor, Some(&[PLAIN.to_owned()]));
+        std::fs::create_dir_all(first.join("state")).expect("a folder");
+        assert!(clear_others(&tor, &home(&tor, Some(&[PLAIN.to_owned()]))));
+        assert!(first.exists(), "its own is kept from one start to the next");
+
+        let second = home(&tor, Some(&["192.0.2.11:443 another".to_owned()]));
+        std::fs::create_dir_all(&second).expect("a folder");
+        assert!(clear_others(&tor, &second));
+        assert!(!first.exists(), "changed bridges leave nothing behind");
+
+        assert!(clear_others(&tor, &home(&tor, None)));
+        assert!(!second.exists(), "nor does going without");
+        assert!(public.exists(), "and the rest is not touched");
+        let _ = std::fs::remove_dir_all(&tor);
     }
 
     #[test]

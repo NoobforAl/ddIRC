@@ -61,7 +61,8 @@ class TorSettings extends ChangeNotifier {
   static const _kBridges = 'tor.bridges';
 
   /// In the keychain and not beside the switch: a bridge is worth something only
-  /// while nobody else knows this person uses it.
+  /// while nobody else knows this person uses it. Tor keeps notes of its own on
+  /// the ones in use, which this cannot help; see `home` in `bridges.rs`.
   static const _bridgesKey = 'tor-bridges';
 
   final SharedPreferences? _prefs;

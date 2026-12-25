@@ -80,9 +80,13 @@ only, and every property below is a deliberate one.
   stopping Tor closes every connection it was carrying.
 - **With bridges on, Tor is entered through them or not at all.** A list that is
   empty, broken or unreadable stops Tor from starting instead of falling back to
-  the public relays, and the networks wait. Bridge lines are kept in the
+  the public relays, and the networks wait. The list you save is kept in the
   platform's secret store, and an error names a line by its number, never its
-  contents. Plain bridges only: they are not on the public list, but they do not
+  contents. Tor itself also notes the bridges it uses among its own files, which
+  are private to the app but not encrypted, so somebody who can read the app's
+  files can learn them. Those notes are in a folder per set of bridges, and every
+  start of Tor deletes the folders of all others; after switching bridges off or
+  changing them, the old ones are gone once Tor has started again. Plain bridges only: they are not on the public list, but they do not
   disguise the traffic, so a network that inspects it can still tell. Two limits:
   a fresh install starts Tor on its first launch, before a bridge can be typed in,
   so open it the first time without a network if that matters; and switching
