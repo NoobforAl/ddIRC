@@ -138,14 +138,14 @@ rcgen = "0.14"
 #
 # `flowctl-cc` (congestion control) was a feature flag through 0.45; 0.46
 # stabilised it and dropped the flag, so it is on now without being named.
-arti-client = { version = "0.47.0", default-features = false, features = [
+arti-client = { version = "0.49.0", default-features = false, features = [
     "tokio",
     "rustls",
     "static-sqlite",
     "compression",
     "onion-service-client",
 ] }
-tor-rtcompat = { version = "0.47.0", default-features = false, features = ["tokio", "rustls"] }
+tor-rtcompat = { version = "0.49.0", default-features = false, features = ["tokio", "rustls"] }
 tracing = "0.1"
 # The message store, when the user opts into one.
 #
@@ -163,9 +163,9 @@ tracing = "0.1"
 # a message log needs INSERT, SELECT and DELETE, and nothing here should be
 # able to attach a second database or load an extension.
 # Kept inside embedded Tor's range: `tor-dirmgr` also links SQLite through
-# rusqlite (0.47 accepts `>=0.36, <0.41`), and only one crate in the graph may
+# rusqlite (0.49 accepts `>=0.36, <0.43`), and only one crate in the graph may
 # link `sqlite3`. Bump this in step with arti, not ahead of it.
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.42", features = ["bundled"] }
 flutter_rust_bridge = "=2.13.0"
 zeroize = { version = "1", features = ["derive"] }
 # XMPP, the second protocol: the stream layer and the stanza types, and nothing
@@ -213,25 +213,16 @@ sasl = "0.5"
 url = "2"
 httparse = "1"
 
-# A one-condition fix to `saturating-time`, until upstream carries it.
-#
-# 0.4.0's and 0.5.0's search for the minimum representable `SystemTime` never terminates on
-# Windows: the clock counts 100-nanosecond intervals, so a finer probe succeeds
-# without moving, the step never halves again, and the loop spins on one core
-# forever. `tor-netdoc` reaches it while date-checking a consensus, which is
-# exactly why bundled Tor never finished bootstrapping. See
-# `vendor/saturating-time/src/internal.rs` for the argument, and the commit that
-# vendored it for how it was found.
-#
-# Vendored rather than forked: 546 lines, no dependencies, MIT OR Apache-2.0.
-# Delete the directory and this block together when a fixed release exists.
-#
-# `irc-proto` has one change too: a limit on line length, because the published
+# `irc-proto` with one change: a limit on line length, because the published
 # codec buffers without limit while it waits for a newline, and the `irc` crate
-# builds that codec internally where nothing here can wrap it. See
-# `vendor/irc-proto/README.md`. The same rule for deleting it applies.
+# builds that codec internally where nothing here can wrap it. Vendored rather
+# than forked; see `vendor/irc-proto/README.md`. Delete the directory and this
+# block together when a release carries the fix.
+#
+# `saturating-time` used to be patched here too, for a loop that never ended on
+# Windows and so kept bundled Tor from bootstrapping. 0.6.0 carries the same fix
+# and arti 0.49 asks for it, so do not move arti back below 0.49 without it.
 [patch.crates-io]
-saturating-time = { path = "vendor/saturating-time" }
 irc-proto = { path = "vendor/irc-proto" }
 
 # ---------------------------------------------------------------------------

@@ -16,7 +16,7 @@ Flutter side see [`../lib/CLAUDE.md`](../lib/CLAUDE.md).
 | `ddirc-cli` | Terminal client and server, full-screen or plain lines. A second consumer of `ddirc-core`, which keeps the core honest. | core |
 
 The dependency direction matters. Nothing in `ddirc-core` may name a Flutter or bridge
-type, and no `irc`-crate type may escape `ddirc-core::api`. `vendor/saturating-time`
+type, and no `irc`-crate type may escape `ddirc-core::api`. `vendor/irc-proto`
 is a deliberate patch (see the comment at `[patch.crates-io]` in `Cargo.toml`); do not
 upgrade around it, and delete it only together with that block.
 

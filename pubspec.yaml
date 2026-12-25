@@ -58,7 +58,7 @@ dependencies:
   # feature, which is why this is not optional once the window can hide.
   # Same family as window_manager, and inert on mobile. Pinned like every
   # other dependency.
-  tray_manager: 0.8.2
+  tray_manager: 0.8.3
 
   # Desktop notifications, so a message can reach someone whose window is
   # behind something else. Same family as window_manager and tray_manager
@@ -80,7 +80,7 @@ dependencies:
   # and local_auth_windows on its own. No Linux implementation exists, so the
   # lock toggle is hidden there rather than shown and unable to do anything.
   # Pinned like every other dependency.
-  local_auth: 3.0.2
+  local_auth: 3.0.4
 
   # Picking a file to send, and choosing where a received one is saved.
   # First-party, and it hands back a path rather than bytes — which is what the
@@ -92,7 +92,7 @@ dependencies:
   # Where log files may be written. Every platform answers this differently and
   # two of them (Android, iOS) can only be asked at runtime, so there is no
   # honest way to hardcode it. First-party. Pinned like every other dependency.
-  path_provider: 2.1.6
+  path_provider: 2.1.7
 
   # Parses a `.irc` network config on import (and whatever a scanned QR code
   # decodes to). Already pulled in transitively by our own tooling, so this
@@ -107,7 +107,7 @@ dependencies:
   # unlike the notification/background-service permissions this app asks for
   # by hand — see `lib/src/ui/settings/qr_scan_dialog.dart`. Pinned like every
   # other dependency.
-  mobile_scanner: 7.5.0
+  mobile_scanner: 7.5.1
 
   # Opens a link from a message in the browser, after the app has shown the
   # whole address and been told to — see `lib/src/ui/chat/link.dart`. http and
